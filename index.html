@@ -120,8 +120,9 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
   <label class="box"><input type="checkbox" id="flank" checked> 夾擊：出手時，和目標相鄰且沒休息的己方棋子可以一起攻擊（各自擲骰，之後要休息）。切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="formall" checked> 陣全員出手：用陣移動後，陣中每隻和敵人相鄰的棋同時出手，各自攻擊自己相鄰的敵人（各自擲骰、各自承擔反殺，之後全部要休息）。切換會重新開局。</label>
   <label class="box">地形圖塊（測試）：<select id="tiles"><option value="gemink" selected>Gemini 水墨淡彩</option><option value="gem">Gemini 俯視豪邁</option><option value="ink">水墨淡彩（程式畫）</option><option value="paint">厚塗（第一版）</option><option value="">不用（純色格子）</option></select> 只改畫面，不影響規則。</label>
+  <label class="box"><input type="checkbox" id="formdef" checked> 陣的夾角守 +1：用「陣」一起移動過的那一組，朝向成員之間夾角的那幾面守 +1（綠字）；陣一直維持到有成員單獨移動、轉向、陣亡或被招降。切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="terrain" checked> 地形（斬將）：山、林、河（關掉＝全部平地）。切換會重新開局。</label>
-  <label class="box">據點（斬將）：<select id="fort"><option value="0">不用</option><option value="1" selected>使用</option></select>（大地圖：地圖上的兩個；小地圖：中央一個）。回合開始時，己方棋子站在據點上，每個士氣 +1。切換會重新開局。</label>
+  <label class="box">據點（斬將）：<select id="fort"><option value="0">不用</option><option value="1" selected>使用</option></select>（大地圖：地圖上的兩個；小地圖：中央一個）。據點在山上（算山）。棋子停在據點上就佔領它，離開後仍屬於己方，直到敵方停進沒人守的據點才易主。回合開始時，每佔一個據點士氣 +1。切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="rest" checked> 棋子出手攻擊後休息一回合（只移動不攻擊不用休息；取消＝攻擊後也不用休息）。同一回合內每隻棋仍只能動一次。切換會重新開局。</label>
   <div class="box mut"><b>規則</b><br>
     1. 每回合行動次數見下方選項（預設 2 次；藍方開局第一回合只有 1 次，抵銷先手優勢）。每次移動 1 隻棋或一個陣（2–3 隻相連同向，可向任何方向直線齊走，以最慢者為準，全員保持原本面向），之後可讓移動過的 1 隻棋出手。<br>
@@ -132,7 +133,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
     5. 攻方擲到「說」並打贏，可招降任何敵人，包括主公。招降的棋子下回合起可用。<br>
     6. 雙方擲到士氣都累積；每失一子，失方士氣 +2。回合開始時用 5 士氣在<span id="recwhere">己方後排</span>補一隻卒（全軍上限 7）。<br>
     7. <span id="winrule"></span><br>
-    8. <b>地形（斬將，可在下方關閉）：</b><b>山</b>：站在山上的棋，每一面守 +1。<b>林</b>：林中的棋只會被主攻者攻擊（夾擊夥伴和陣的其他成員打不到它）。<b>河</b>：可以涉水進入。走進山、林、河都要停下（陣也一樣）；已經在山上的棋，沿相連的山照常行走，下山也照常。從河出發只能走 1 格；騎兵從林出發也只能走 1 格。<b>據點</b>：回合開始時己方棋子站在上面，士氣 +1；有回合上限時，時限到佔較多據點的一方勝。棋子站在地形上時，左邊的小圓圈標示腳下的地形。<br>
+    8. <b>地形（斬將，可在下方關閉）：</b><b>山</b>：站在山上的棋，每一面守 +1。<b>林</b>：林中的棋只會被主攻者攻擊（夾擊夥伴和陣的其他成員打不到它）。<b>河</b>：可以涉水進入。陣的夾角：用陣移動過的一組，朝向成員之間夾角的面守 +1，直到有成員單獨移動、轉向或離開。走進山、林、河都要停下（陣也一樣）；已經在山上的棋，沿相連的山照常行走，下山也照常。從河出發只能走 1 格；騎兵從林出發也只能走 1 格。<b>據點</b>：在山上，移動和守 +1 都和山一樣。停在據點上就佔領，離開後仍屬於己方（「據點」字變白、發出佔領方的顏色），直到敵方停進去才易主。回合開始時每佔一個士氣 +1；有回合上限時，時限到佔較多據點的一方勝。棋子站在地形上時，左邊的小圓圈標示腳下的地形。<br>
     棋子每邊寫「攻/守」，數字固定朝外。兩棋相鄰時，一方的攻正對另一方的守。
   </div>
   <div class="box"><b>角色骰與命運卡</b><div id="ref" class="mut"></div></div>
@@ -207,7 +208,7 @@ function setDice(d) {
   }
 }
 
-const CFG = { army: 7, recruit: 5, lossMorale: 2, actions: 2, rest: true, flank: true, formAll: true, task: 1, rounds: 10, raidActs: [2, 2], redWait: 0, terrain: true, fort: 1, map: 'big', recruitOn: true, zRounds: 15 };
+const CFG = { formDef: true, army: 7, recruit: 5, lossMorale: 2, actions: 2, rest: true, flank: true, formAll: true, task: 1, rounds: 10, raidActs: [2, 2], redWait: 0, terrain: true, fort: 1, map: 'big', recruitOn: true, zRounds: 15 };
 // recruitOn = 斬將 recruiting allowed; zRounds = 斬將 round limit (0 = none): after that many rounds the side holding more forts wins, then the side with more pieces, else a draw
 // 0.10 斬將 options: map = 'big' (61 cells, the project lead's terrain map) or 'small' (37 cells); terrain = hills, forests and rivers on the board;
 // fort = 據點 (0 none; on the small map 1 = one in the centre, 2 = one on each side of the middle row; on the big map any other value = the map's two forts)
@@ -223,7 +224,9 @@ let TERR = {};
 const TERRAIN = { hill: '山', forest: '林', river: '河', fort: '據點' };
 const terr = (q, r) => TERR[q + ',' + r];
 const canEnter = (p, q, r) => true; // every terrain can be entered (kept as the one place to add limits later)
-const stops = (q, r) => { const t = terr(q, r); return t === 'hill' || t === 'forest' || t === 'river'; };
+// a 據點 stands on a hill: it counts as 山 for moving and for the def +1
+const isHill = (q, r) => { const t = terr(q, r); return t === 'hill' || t === 'fort'; };
+const stops = (q, r) => { const t = terr(q, r); return isHill(q, r) || t === 'forest' || t === 'river'; };
 const speedOf = p => { const t = terr(p.q, p.r); return t === 'river' || (t === 'forest' && p.type === 'qi') ? 1 : TYPES[p.type].speed; };
 // the project lead's 61-cell map (2026-12-15): red starts on the upper-left edge, blue on the lower-right edge, a fort at each end of the dividing diagonal
 const BIG_TERR = { hill: [[-4,3],[-3,3],[-3,4],[2,-4],[3,-4],[3,-3],[4,-3],[4,-2]],
@@ -342,7 +345,7 @@ const busy = p => p.rest || p.moved;
 
 // ---- movement: a move is a list of {id,q,r,f} ----
 // a step from a hill onto a connected hill does not stop the move (walking along a ridge)
-const stopsStep = (q, r, nq, nr) => stops(nq, nr) && !(terr(nq, nr) === 'hill' && terr(q, r) === 'hill');
+const stopsStep = (q, r, nq, nr) => stops(nq, nr) && !(isHill(nq, nr) && isHill(q, r));
 function singleCells(s, p) {
   // best[cell] = most steps still left after arriving there (0 when the move had to stop there)
   const best = { [p.q + ',' + p.r]: speedOf(p) }, out = [[p.q, p.r]], todo = [[p.q, p.r, speedOf(p)]];
@@ -392,13 +395,41 @@ function moves(s) {
 function applyMove(s, m) {
   const n = clone(s);
   for (const o of m) { const p = by(n, o.id); p.q = o.q; p.r = o.r; p.f = o.f; p.moved = true; }
+  // 陣 that were chosen when moving: a group moved as a formation is remembered (state.forms);
+  // any of its members moving on its own (or turning) breaks it, and a new formation move replaces the old ones it touches
+  const ids = m.map(o => o.id);
+  n.forms = (s.forms || []).filter(F => !F.ids.some(id => ids.includes(id)));
+  if (m.length > 1) n.forms.push({ ids, f: m[0].f });
+  // a piece that stops on a 據點 takes it; the fort stays theirs after they leave, until an enemy stops on it
+  n.fortOwn = { ...(s.fortOwn || {}) };
+  for (const o of m) if (terr(o.q, o.r) === 'fort') n.fortOwn[o.q + ',' + o.r] = by(n, o.id).side;
   if (GAME === 'grain') grainCheck(n);
   return n;
 }
+const fortsOf = (s, side) => Object.keys(TERR).filter(k => TERR[k] === 'fort' && (s.fortOwn || {})[k] === side).length;
 function attacks(s, m) {
   const out = [];
   for (const o of m) { const p = by(s, o.id); for (const e of s.pieces) if (e.side !== s.turn && dist(p, e) === 1) out.push([o.id, e.id]); }
   return out;
+}
+
+// ---- 陣的夾角 (0.10, option formDef): only a group that was moved as a formation (state.forms) counts as a 陣.
+// It lasts while every member is still there, on the same side, with the formation's facing and touching another member;
+// a member's face that looks at a cell also touching another member (the notch between them) gets defence +1 ----
+function liveForm(s, F) {
+  const ps = F.ids.map(id => by(s, id));
+  if (ps.some(p => !p) || ps.some(p => p.side !== ps[0].side || p.f !== F.f)) return null;
+  return ps.every(p => ps.some(o => o !== p && dist(o, p) === 1)) ? ps : null;
+}
+function formDef(s, P, dir) {
+  if (!CFG.formDef) return 0;
+  const c = { q: P.q + DIRS[dir][0], r: P.r + DIRS[dir][1] };
+  for (const F of s.forms || []) {
+    if (!F.ids.includes(P.id)) continue;
+    const ps = liveForm(s, F);
+    if (ps && !ps.some(o => o.q === c.q && o.r === c.r) && ps.some(o => o.id !== P.id && dist(o, P) === 1 && dist(o, c) === 1)) return 1; // a face pointing at a fellow member needs no guard
+  }
+  return 0;
 }
 
 // ---- battle ----
@@ -409,8 +440,8 @@ function compare(s, aid, did, ra, rd, ka, kd) {
   const fa = TA.die[ra], fd = TD.die[rd], ca = ka === null ? {} : TA.fate[ka], cd = kd === null ? {} : TD.fate[kd];
   const ba = fa.t === 'plus' ? fa.v : 0, bd = fd.t === 'plus' ? fd.v : 0;
   const aAtk = TA.atk[i] + ba + (ca.atk || 0), dAtk = TD.atk[j] + bd + (cd.atk || 0);
-  const hill = P => terr(P.q, P.r) === 'hill' ? 1 : 0;
-  const aDef = Math.max(0, TA.def[i] + ba + (ca.def || 0) + hill(A)), dDef = Math.max(0, TD.def[j] + bd + (cd.def || 0) + hill(D));
+  const hill = P => isHill(P.q, P.r) ? 1 : 0;
+  const aDef = Math.max(0, TA.def[i] + ba + (ca.def || 0) + hill(A) + formDef(s, A, d)), dDef = Math.max(0, TD.def[j] + bd + (cd.def || 0) + hill(D) + formDef(s, D, (d + 3) % 6));
   const hit = TA.atk[i] > 0 && (!!ca.kill || aAtk > dDef) && !cd.evade;
   const back = TD.atk[j] > 0 && (!!cd.kill || dAtk > aDef) && !ca.evade;
   return { i, j, fa, fd, aAtk, dAtk, aDef, dDef, hit, back, canA: TA.atk[i] > 0, canD: TD.atk[j] > 0,
@@ -648,11 +679,10 @@ function endTurn(s) {
   n.turn = 1 - s.turn; n.ply++; n.acts = CFG.actions;
   if (GAME !== 'grain') {
     // 據點: +1 morale for each fort held as your turn begins
-    n.fortGain = 0;
-    for (const k in TERR) if (TERR[k] === 'fort') { const p = at(n, ...k.split(',').map(Number)); if (p && p.side === n.turn) n.fortGain++; }
+    n.fortGain = fortsOf(n, n.turn);
     n.morale[n.turn] += n.fortGain;
     if (CFG.zRounds && n.ply > 2 * CFG.zRounds && n.winner === null) {
-      const forts = side => Object.keys(TERR).filter(k => TERR[k] === 'fort' && (p => p && p.side === side)(at(n, ...k.split(',').map(Number)))).length;
+      const forts = side => fortsOf(n, side);
       const cnt = side => n.pieces.filter(p => p.side === side).length;
       const d = forts(0) - forts(1) || cnt(0) - cnt(1);
       n.winner = d > 0 ? 0 : d < 0 ? 1 : 'draw'; n.how = forts(0) !== forts(1) ? '時限到・據點' : d ? '時限到・兵力' : '時限';
@@ -740,7 +770,8 @@ function evaluate(s, me) {
       }
       x -= 22 * near + 8 * near2;
       // terrain: hold the forts, like the hills a little
-      for (const p of mine) { const t = terr(p.q, p.r); if (t === 'fort') x += 35; else if (t === 'hill') x += 6; }
+      x += 35 * fortsOf(s, side);
+      for (const p of mine) if (isHill(p.q, p.r)) x += 6;
       // the lord likes distance from enemies
       const king = s.pieces.find(p => p.lordOf === side && p.side === side);
       if (king) { let m = 6; for (const e of s.pieces) if (e.side !== side) m = Math.min(m, dist(e, king)); x += 14 * Math.min(m, 4); }
@@ -1447,8 +1478,8 @@ function drawPiece(svg, p, opts) {
     const d = (p.f + f) % 6, ang = d * 60; // text stays fixed to its edge
     const e = el('g', { transform: `rotate(${ang})` }, g);
     // battle bonus (die, fate card) plus terrain (a hill gives defence +1 on every face)
-    const m = opts.mod || { atk: 0, def: 0 }, hill = terr(p.q, p.r) === 'hill' ? 1 : 0;
-    const a = T.atk[f] > 0 ? T.atk[f] + m.atk : T.atk[f], dv = Math.max(0, T.def[f] + m.def + hill);
+    const m = opts.mod || { atk: 0, def: 0 }, hill = isHill(p.q, p.r) ? 1 : 0, fd = formDef(opts.shown || state, p, d);
+    const a = T.atk[f] > 0 ? T.atk[f] + m.atk : T.atk[f], dv = Math.max(0, T.def[f] + m.def + hill + fd);
     const ch = a !== T.atk[f] || dv !== T.def[f]; // only a changed number is coloured: bright green up, bright red down
     el('rect', { x: -17, y: -40, width: 34, height: 13, rx: 3, fill: f === 0 ? '#1c1c1c' : col }, e); // the black label always means the facing, so a bonus never changes it
     const t = el('text', { x: 0, y: -33.5, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': ch ? 13 : 12, 'font-weight': ch ? 900 : 700, fill: '#fff' }, e);
@@ -1519,8 +1550,12 @@ function startTurn() {
   if (aiTurn()) runAI();
 }
 function view() {
-  if (!pend) return state;
-  return { ...state, pieces: state.pieces.map(p => group.includes(p.id) ? { ...p, q: p.q + pend.dq, r: p.r + pend.dr, f: pend.f } : p) };
+  let v = state;
+  if (pend) v = { ...state, pieces: state.pieces.map(p => group.includes(p.id) ? { ...p, q: p.q + pend.dq, r: p.r + pend.dr, f: pend.f } : p) };
+  // a formation being picked already shows its angle bonus (green), before it moves
+  if (group.length > 1 && phase === 'move') { const f = by(v, group[0]).f; v = { ...v, forms: (state.forms || []).filter(F => !F.ids.some(id => group.includes(id))).concat([{ ids: group.slice(), f }]) }; }
+  else if (pend && group.length === 1) v = { ...v, forms: (state.forms || []).filter(F => !F.ids.includes(group[0])) }; // moving alone leaves its formation
+  return v;
 }
 // destinations as offsets, shown relative to the first selected piece
 function shifts() {
@@ -1652,7 +1687,13 @@ function draw() {
       if (!tl) c.setAttribute('fill', can ? TCOL[tr][1] : TCOL[tr][0]);
       else if (tr === 'fort') c.setAttribute('fill', can ? 'rgba(255,240,160,.6)' : 'rgba(230,194,41,.35)');
       if (tr === 'fort') el('polygon', { points: hexPts(S - 5), transform: `translate(${x},${y})`, fill: 'none', stroke: '#e6c229', 'stroke-width': 5, 'pointer-events': 'none' }, svg);
-      if (tl) el('text', { x, y: tr === 'fort' ? y : y + 27, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': tr === 'fort' ? 22 : 17, 'font-weight': 900, fill: '#fff', stroke: TCOL[tr][2], 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, svg).textContent = TERRAIN[tr];
+      const own = tr === 'fort' ? (state.fortOwn || {})[q + ',' + r] : undefined;
+      if (tr === 'fort') { // the 據點 sits on a hill: a small 山 under its name; once taken, the name turns white and glows in the holder's colour
+        el('text', { x, y: y + 27, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 15, 'font-weight': 900, fill: '#fff', stroke: TCOL.hill[2], 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, svg).textContent = TERRAIN.hill;
+        if (own !== undefined) { const gc = SIDECOL[own]; el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 22, 'font-weight': 900, fill: '#fff', stroke: gc, 'stroke-width': 3, 'paint-order': 'stroke', style: `filter:drop-shadow(0 0 3px ${gc}) drop-shadow(0 0 7px ${gc}) drop-shadow(0 0 12px ${gc})`, 'pointer-events': 'none' }, svg).textContent = TERRAIN.fort; }
+      }
+      if (own !== undefined) { /* taken fort: its glowing name is drawn above */ }
+      else if (tl) el('text', { x, y: tr === 'fort' ? y : y + 27, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': tr === 'fort' ? 22 : 17, 'font-weight': 900, fill: '#fff', stroke: TCOL[tr][2], 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, svg).textContent = TERRAIN[tr];
       else el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 26, 'font-weight': 800, fill: TCOL[tr][2], 'pointer-events': 'none' }, svg).textContent = TERRAIN[tr];
     }
     // a cell the selected piece can reach: brighter fill and a white inner outline, on every kind of ground
@@ -1673,10 +1714,10 @@ function draw() {
   if (UX2) { turnGlowCheck(); drawTurnGlow(svg, shown); }
   const fighting = bt ? [...bt.aids, ...bt.dids] : [];
   // while a fight is open, dim everything else by 50% so the eye stays on the fighters
-  for (const p of shown.pieces) if (!fighting.includes(p.id)) drawPiece(svg, p, { sel: group.includes(p.id) });
+  for (const p of shown.pieces) if (!fighting.includes(p.id)) drawPiece(svg, p, { sel: group.includes(p.id), shown });
   drawTerrainBadges(svg, shown.pieces.filter(p => !fighting.includes(p.id)));
   if (bt) el('rect', { x: VB[0], y: VB[1], width: VB[2], height: VB[3], fill: '#000', 'fill-opacity': 0.5, 'pointer-events': 'none' }, svg);
-  for (const p of shown.pieces) if (fighting.includes(p.id)) drawPiece(svg, p, { sel: true, mod: battleMod(p.id) });
+  for (const p of shown.pieces) if (fighting.includes(p.id)) drawPiece(svg, p, { sel: true, mod: battleMod(p.id), shown });
   if (bt) drawTerrainBadges(svg, shown.pieces.filter(p => fighting.includes(p.id)));
   if (bt) {
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1917,17 +1958,47 @@ function drawFight() {
 const CN = n => { const d = '零一二三四五六七八九'; return n <= 10 ? (n === 10 ? '十' : d[n]) : n < 20 ? '十' + d[n % 10] : n < 100 ? d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '') : String(n); };
 // 新流程：每個勢力回合開始時，該勢力的 HUD 和棋盤上所有棋子邊緣發光一下，讓大家知道輪到誰
 const TG_MS = 1000;
-const glowing = () => !!tglow && performance.now() - tglow.t0 < TG_MS; // nobody may act until the glow is over
+const glowing = () => !!tglow && performance.now() < tglow.t0 + TG_MS; // nobody may act until the banner and the glow are over
+// turn banner: the screen darkens to 90%, 「X方第N回合」 glides in from the right, rests, glides out to the left, then the glow
+const BAN_IN = 300, BAN_FLY = 650, BAN_HOLD = 1000, BAN_OUT = 300, BAN_MS = BAN_IN + BAN_FLY * 2 + BAN_HOLD + BAN_OUT;
+const ban = document.createElement('div');
+ban.style.cssText = 'position:fixed;inset:0;z-index:40;background:#000;opacity:0;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden';
+const banT = document.createElement('div');
+banT.style.cssText = 'font-weight:900;font-size:clamp(40px,9vw,88px);letter-spacing:.08em;color:#fff;white-space:nowrap;opacity:0';
+ban.appendChild(banT); document.body.appendChild(ban);
+function playBanner(side, text) {
+  ban.getAnimations().concat(banT.getAnimations()).forEach(a => a.cancel());
+  const c = tgCol(side);
+  banT.textContent = text;
+  banT.style.textShadow = `0 0 10px ${c}, 0 0 24px ${c}, 0 0 46px ${c}`;
+  ban.style.pointerEvents = 'auto'; // swallow clicks while it plays
+  const t = BAN_MS, k = x => x / t;
+  ban.animate([{ opacity: 0 }, { opacity: .9, offset: k(BAN_IN) }, { opacity: .9, offset: k(t - BAN_OUT) }, { opacity: 0 }], { duration: t, fill: 'both' })
+    .onfinish = () => { ban.style.pointerEvents = 'none'; };
+  banT.animate([
+    { transform: 'translateX(60vw)', opacity: 0, offset: 0 },
+    { transform: 'translateX(60vw)', opacity: 0, offset: k(BAN_IN), easing: 'cubic-bezier(.16,1,.3,1)' },   // glide in, slowing down
+    { transform: 'translateX(0)', opacity: 1, offset: k(BAN_IN + BAN_FLY) },
+    { transform: 'translateX(0)', opacity: 1, offset: k(BAN_IN + BAN_FLY + BAN_HOLD), easing: 'cubic-bezier(.7,0,.84,0)' }, // rest, then speed up out
+    { transform: 'translateX(-60vw)', opacity: 0, offset: k(BAN_IN + BAN_FLY * 2 + BAN_HOLD) },
+    { transform: 'translateX(-60vw)', opacity: 0, offset: 1 }], { duration: t, fill: 'both' });
+}
 let tglow = null, tglowTurn = null;
 function turnGlowCheck() {
   const key = state.winner === null ? state.ply : null;
   if (key === tglowTurn) return;
   tglowTurn = key;
-  tglow = key !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches ? { side: state.turn, t0: performance.now() } : null;
+  const banner = UX2 && key !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // the glow starts once the banner has gone; until then nobody may act
+  tglow = banner ? { side: state.turn, t0: performance.now() + BAN_MS } : null;
+  if (banner) playBanner(state.turn, `${NAMES[state.turn]}方第${CN(roundOf(state))}回合`);
+  // the game is over: the same banner announces the result (e.g. 藍方擒主勝)
+  const w = state.winner;
+  if (UX2 && w !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches) playBanner(w === 'draw' ? 'draw' : w, w === 'draw' ? '和局' : `${NAMES[w]}方${state.how}勝`);
 }
-const tgCol = sd => sd ? '#ff4d4d' : '#3fa2ff';
+const tgCol = sd => sd === 'draw' ? '#e8a317' : sd ? '#ff4d4d' : '#3fa2ff';
 function drawTurnGlow(svg, shown) {
-  if (!tglow || performance.now() - tglow.t0 > TG_MS) return;
+  if (!tglow || performance.now() - tglow.t0 > TG_MS) return; // before t0 the animation simply waits (negative current time)
   const defs = el('defs', {}, svg), f = el('filter', { id: 'tglow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
   el('feGaussianBlur', { stdDeviation: 5 }, f);
   for (const p of shown.pieces.filter(p => p.side === tglow.side)) {
@@ -1978,7 +2049,7 @@ function drawWins() {
   if (GAME !== 'zhan') { box.hidden = true; return; }
   box.hidden = false;
   const w = state.winner, forts = Object.keys(TERR).filter(k => TERR[k] === 'fort');
-  const held = NAMES.map((_, i) => forts.filter(k => { const p = at(state, ...k.split(',').map(Number)); return p && p.side === i; }).length);
+  const held = NAMES.map((_, i) => fortsOf(state, i));
   const cnt = NAMES.map((_, i) => state.pieces.filter(p => p.side === i).length);
   const R = CFG.zRounds;
   const head = w === null ? `【${CN(roundOf(state))}回合．<span style="color:${SIDECOL[state.turn]}">${NAMES[state.turn]}方</span>行動】` : '【對局結束】';
@@ -2088,9 +2159,7 @@ function done(converts) {
   log.push(`${state.ply}. ${names[0].join('＋')}攻${names[1].join('、')}［${faces.join('／')}］${cards.join('、')}` + (what.length ? ` <span class="kill">${what.join('、')}</span>` : ' 雙方守住'));
   state = next;
   if (state.winner === null) {
-    // a player's last action ended in a fight: stay on this turn so they can look over the board, until they press 結束回合
-    if (state.acts <= 1 && !aiTurn()) { group = []; pend = null; before = null; moved = []; bt = null; placing = false; phase = 'attack'; draw(); sync(); return; }
-    passAction(false);
+    passAction(false); // the turn ends by itself once both actions are used (a player may also end it early with 結束回合)
   }
   startTurn(); sync();
 }
@@ -2157,10 +2226,7 @@ function confirmMove() {
 }
 function finishQuiet() { passAction(false); startTurn(); sync(); }
 // the move stands without a fight; on the turn's last action stay put until 結束回合, as after a fight
-function quietDone() {
-  if (state.acts <= 1 && !aiTurn()) { group = []; pend = null; before = null; moved = []; placing = false; phase = 'attack'; draw(); sync(); return; }
-  finishQuiet();
-}
+function quietDone() { finishQuiet(); } // the move stands without a fight; the last action ends the turn
 
 function runAI() {
   phase = 'ai';
@@ -2173,7 +2239,7 @@ function runAI() {
       else if (c.move.length) finishQuiet();
       else { passAction(true); startTurn(); }
     }, 700);
-  }, Math.max(fx && performance.now() - fx.t0 < FX_MS ? FX_MS + 100 : 250, UX2 && glowing() ? TG_MS - (performance.now() - tglow.t0) + 100 : 0));
+  }, Math.max(fx && performance.now() - fx.t0 < FX_MS ? FX_MS + 100 : 250, UX2 && glowing() ? tglow.t0 + TG_MS - performance.now() + 100 : 0));
 }
 
 $('ok').onclick = confirmMove;
@@ -2184,6 +2250,7 @@ $('pass').onclick = () => { placing = false; passAction(true); startTurn(); sync
 $('flank').onchange = e => { CFG.flank = e.target.checked; reset(); sync(); };
 $('formall').onchange = e => { CFG.formAll = e.target.checked; reset(); sync(); };
 $('tiles').onchange = e => { TILE_STYLE = e.target.value; draw(); };
+$('formdef').onchange = e => { CFG.formDef = e.target.checked; reset(); sync(); };
 $('terrain').onchange = e => { CFG.terrain = e.target.checked; buildTerrain(); reset(); sync(); };
 $('fort').onchange = e => { CFG.fort = +e.target.value; buildTerrain(); reset(); sync(); };
 $('rest').onchange = e => { CFG.rest = e.target.checked; reset(); sync(); };
@@ -2210,7 +2277,7 @@ const roomRef = code => dbm.doc('games/' + code);
 const setStat = t => { $('onstat').textContent = t; };
 function leaveRoom() { if (online && online.unsub) online.unsub(); online = null; setStat(''); }
 function payload() {
-  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } };
+  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } };
 }
 async function flush() {
   if (wq.busy) { wq.dirty = true; return; }
@@ -2240,7 +2307,7 @@ function applyRemote(d) {
     applyGame(g); $('title').hidden = true;
     state = st; log = JSON.parse(d.log); if (d.dice) setDice(JSON.parse(d.dice)); bt = d.bt ? JSON.parse(d.bt) : null;
     phase = d.phase; moved = d.moved || []; group = []; pend = null; placing = false; before = null;
-    if (d.cfg) { CFG.actions = d.cfg.actions; $('two').value = CFG.actions; CFG.rest = d.cfg.rest !== false; $('rest').checked = CFG.rest; CFG.flank = !!d.cfg.flank; $('flank').checked = CFG.flank; CFG.formAll = !!d.cfg.formAll; $('formall').checked = CFG.formAll; CFG.terrain = d.cfg.terrain !== false; $('terrain').checked = CFG.terrain; CFG.fort = d.cfg.fort === undefined ? 1 : +d.cfg.fort; $('fort').value = CFG.fort; CFG.map = d.cfg.map || 'big'; $('map').value = CFG.map; CFG.recruitOn = d.cfg.recruitOn !== false; $('recon').checked = CFG.recruitOn; CFG.zRounds = +d.cfg.zRounds || 0; $('zrounds').value = CFG.zRounds; applyGame(GAME); }
+    if (d.cfg) { CFG.actions = d.cfg.actions; $('two').value = CFG.actions; CFG.rest = d.cfg.rest !== false; $('rest').checked = CFG.rest; CFG.flank = !!d.cfg.flank; $('flank').checked = CFG.flank; CFG.formAll = !!d.cfg.formAll; $('formall').checked = CFG.formAll; CFG.formDef = d.cfg.formDef !== false; $('formdef').checked = CFG.formDef; CFG.terrain = d.cfg.terrain !== false; $('terrain').checked = CFG.terrain; CFG.fort = d.cfg.fort === undefined ? 1 : +d.cfg.fort; $('fort').value = CFG.fort; CFG.map = d.cfg.map || 'big'; $('map').value = CFG.map; CFG.recruitOn = d.cfg.recruitOn !== false; $('recon').checked = CFG.recruitOn; CFG.zRounds = +d.cfg.zRounds || 0; $('zrounds').value = CFG.zRounds; applyGame(GAME); }
     draw();
   } finally { applying = false; }
 }
@@ -2306,7 +2373,7 @@ async function openRoom(code, create) {
     if (create) {
       reset(); players = [myId, null]; seat = 0;
       online = { code, seat, ref, local: 1, seen: 1, players };
-      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } });
+      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } });
     } else {
       const snap = await ref.get();
       if (!snap.exists) return setStat('找不到這個房間碼');
