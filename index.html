@@ -1333,9 +1333,10 @@ safe-buffer/index.js:
 
 // ---- 公開版（不在 Claude Artifact 裡開啟時）：線上對戰改走免費的公開 MQTT 伺服器 ----
 // 介面和 Artifact 的 claude.use('db') 一樣：doc(path) 有 get / set / update / onSnapshot / acquire，ui.js 不必分兩套。
-// 房間碼第一個字母記住用的是哪台伺服器（e＝EMQX、h＝HiveMQ），兩邊才會連到同一台。
+// 房間碼第一個字母記住用的是哪台伺服器（h＝HiveMQ），之後加伺服器時兩邊才會連到同一台。
+// 2026-12-16 實測：broker.emqx.io 不保留訊息（後加入的人看不到房間），test.mosquitto.org 連不上，所以只用 HiveMQ。
 const PUB = !(typeof window.claude === 'object' && window.claude && typeof window.claude.use === 'function');
-const BROKERS = window.LHAB_BROKERS || { e: 'wss://broker.emqx.io:8084/mqtt', h: 'wss://broker.hivemq.com:8884/mqtt' };
+const BROKERS = window.LHAB_BROKERS || { h: 'wss://broker.hivemq.com:8884/mqtt' };
 const TOPIC = 'liuhe-anbing/v1/';
 function mqttDb(url) {
   return new Promise((ok, fail) => {
@@ -1347,7 +1348,7 @@ function mqttDb(url) {
     // 訂閱後伺服器會先送來「保留」的最新內容；沒有內容就等一下當作房間不存在
     const sub = p => {
       const d = D(p);
-      if (!d.subd) { d.subd = true; c.subscribe(TOPIC + p, { qos: 1 }, () => setTimeout(() => ready(p), 1200)); }
+      if (!d.subd) { d.subd = true; c.subscribe(TOPIC + p, { qos: 1 }, () => setTimeout(() => ready(p), 2500)); }
       return d.got ? Promise.resolve() : new Promise(r => d.wait.push(r));
     };
     const put = (p, v) => { D(p).val = v; return new Promise((r, j) => c.publish(TOPIC + p, JSON.stringify(v), { qos: 1, retain: true }, e => e ? j(e) : r())); };
