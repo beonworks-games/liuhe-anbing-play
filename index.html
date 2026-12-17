@@ -39,6 +39,17 @@ button.on,button.go{background:var(--ink);color:var(--bg)}
 #hud .inf{display:flex;flex-direction:column;justify-content:center;padding:2px 8px 2px 2px;font-size:18px;line-height:1.5;white-space:nowrap}
 #hud .inf button{font-size:13px;padding:0 5px;margin-left:8px;border-radius:2px;border:0;background:#fff;color:#555;vertical-align:middle}
 #hud .inf button.on{background:#111;color:#fff}
+#hud .res{font-size:13px;max-width:250px;line-height:1.9;color:var(--mut)}
+#hud .res button{font-size:13px;padding:0 6px;margin:0 3px 0 0;border-radius:2px;border:1px solid var(--line);background:#fff;color:#333}
+#hud .res button:disabled{color:#aaa}
+#hud .res button.on{background:#111;color:#fff;border-color:#111}
+#squadbox table{border-collapse:collapse;margin:4px 12px 6px 0;display:inline-table;vertical-align:top}
+#squadbox td,#squadbox th{padding:2px 6px;text-align:center;font-size:14px}
+#squadbox td:first-child{text-align:left}
+#squadbox button{padding:0 7px;font-size:13px}
+#squadbox .bad{color:var(--red);font-weight:700}
+#squadbox button.go{padding:1px 8px}
+#squadbox button.go.on{background:#111;color:#fff;border-color:#111}
 #hud .inf button:disabled{opacity:.55}
 #hud .end{align-self:flex-start;margin-left:44px;background:#fff;color:#111;border:1px solid #555;border-radius:2px;font-size:14px;padding:1px 8px}
 #hud .end.must{background:#1c1c1c;color:#fff;border-color:#1c1c1c}
@@ -113,6 +124,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
   </div>
   <div class="box" id="table" hidden></div>
   <div class="row"><button id="reset">重新開局</button><button id="totitle">回標題</button></div>
+  <div class="box"><label><input type="checkbox" id="squad" checked> <b>組隊＋後備（第二部測試，斬將）</b>：每方最多 50 cost，開局最多 7 隻在場（主公一定在場），其餘做後備。後備花「該棋 cost」的士氣上場（每回合最多一隻，在己方後排）。己方棋子陣亡或被招降：士兵 +2、武將 +3 士氣。改好數量後按「確定出兵」才會重新開局。</label><div id="squadbox"></div></div>
   <label class="box">每回合 <select id="two"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select> 次行動（藍方開局第一回合只有 1 次）。切換會重新開局。</label>
   <label class="box">版圖（斬將）：<select id="map"><option value="big" selected>大地圖（61 格）</option><option value="small">小地圖（37 格）</option></select> 切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="recon" checked> 增兵（斬將）：用 5 士氣在己方後排補一隻卒。切換會重新開局。</label>
@@ -208,7 +220,23 @@ function setDice(d) {
   }
 }
 
-const CFG = { formDef: true, army: 7, recruit: 5, lossMorale: 2, actions: 2, rest: true, flank: true, formAll: true, task: 1, rounds: 10, raidActs: [2, 2], redWait: 0, terrain: true, fort: 1, map: 'big', recruitOn: true, zRounds: 15 };
+const CFG = { formDef: true, army: 7, recruit: 5, lossMorale: 2, actions: 2, rest: true, flank: true, formAll: true, task: 1, rounds: 10, raidActs: [2, 2], redWait: 0, terrain: true, fort: 1, map: 'big', recruitOn: true, zRounds: 15, costMorale: '', reserve: 0, squad: false };
+// squad = 第二部測試「組隊＋後備」(斬將): each side builds its army within SQUAD_CAP cost (lord always on the field, at most CFG.army on the field),
+// the rest waits in reserve; a reserve piece comes in for its cost in morale (one per turn); a lost piece gives its side morale by class
+const SQUAD_CAP = 50;
+const SQUAD_ROWS = [['bei', 'cao'], ['guan', 'dun'], ['zhao', 'liao'], ['qi', 'qi'], ['zu', 'zu']]; // builder rows: [blue type, red type]
+const SQUAD_MAX = [1, 1, 1, 9, 30]; // a named character only once
+const SQUAD = [0, 1].map(() => ({ field: [1, 1, 1, 2, 2], res: [0, 0, 0, 0, 7] }));
+const LOSS_BY_RANK = { soldier: 2, general: 3, strategist: 4, lord: 0 };
+const squadCost = sq => SQUAD_ROWS.reduce((t, r, i) => t + COST[r[0]] * (sq.field[i] + sq.res[i]), 0);
+const squadField = sq => sq.field.reduce((a, b) => a + b, 0);
+// 2nd-part test (sim only for now): costMorale = '' (fixed lossMorale to the loser) | 'loser' | 'killer' (a lost piece gives its COST in morale);
+// reserve = how many 步兵 each side has in reserve (0 = unlimited, the current rule); with reserves a recruit costs 2 × cost and only one per turn
+const COST = { bei: 6, cao: 6, guan: 9, dun: 9, zhao: 8, liao: 8, qi: 4, zu: 2, bu: 2 };
+function lossTo(n, P, killer) {
+  const c = CFG.squad && GAME === 'zhan' ? LOSS_BY_RANK[TYPES[P.type].rank] || 0 : CFG.costMorale ? COST[P.type] || 2 : CFG.lossMorale;
+  n.morale[CFG.costMorale === 'killer' ? killer : P.side] += c;
+}
 // recruitOn = 斬將 recruiting allowed; zRounds = 斬將 round limit (0 = none): after that many rounds the side holding more forts wins, then the side with more pieces, else a draw
 // 0.10 斬將 options: map = 'big' (61 cells, the project lead's terrain map) or 'small' (37 cells); terrain = hills, forests and rivers on the board;
 // fort = 據點 (0 none; on the small map 1 = one in the centre, 2 = one on each side of the middle row; on the big map any other value = the map's two forts)
@@ -289,15 +317,30 @@ function newGame() {
     }
   } else if (bigMap()) {
     // big map, blue's side (red is the mirror): lord in the middle of the edge, generals beside, cavalry on the corners, two 卒 in front
-    const army = [['bei','cao',2,2], ['guan','dun',3,1], ['zhao','liao',1,3], ['qi','qi',4,0], ['qi','qi',0,4], ['zu','zu',3,0], ['zu','zu',1,2]];
+    let army = [['bei','cao',2,2], ['guan','dun',3,1], ['zhao','liao',1,3], ['qi','qi',4,0], ['qi','qi',0,4], ['zu','zu',3,0], ['zu','zu',1,2]];
+    if (CFG.squad) return squadGame(army);
     for (const side of [0, 1]) for (const [a, b, q, r] of army)
       pieces.push({ id: pieces.length, side, type: side ? b : a, q: side ? -q : q, r: side ? -r : r, f: zFace(side), rest: false, lordOf: a === 'bei' ? side : null });
   } else {
     const army = [['bei','cao',0,3], ['guan','dun',-1,3], ['zhao','liao',1,2], ['qi','qi',-2,3], ['zu','zu',-1,2], ['zu','zu',1,1], ['qi','qi',2,1]];
+    if (CFG.squad) return squadGame(army);
     for (const side of [0, 1]) for (const [a, b, q, r] of army)
       pieces.push({ id: pieces.length, side, type: side ? b : a, q: side ? 0 - q : q, r: side ? 0 - r : r, f: side ? 3 : 0, rest: false, lordOf: a === 'bei' ? side : null });
   }
   return { game: GAME, task: CFG.task, turn: 0, ply: 1, acts: GAME === 'grain' ? CFG.raidActs[0] : 1, winner: null, how: '', nextId: pieces.length, morale: [0, 0], dead: [[], []], cap: GRAN.map(() => false), grain: GRAN.map(() => 'home'), decks: freshDecks(), pieces };
+}
+// 組隊＋後備: the lord takes the first slot of the usual layout, then generals, cavalry and foot fill the other slots in order
+function squadGame(layout) {
+  const pieces = [], reserve = [[], []], big = bigMap();
+  for (const side of [0, 1]) {
+    const sq = SQUAD[side], list = [];
+    SQUAD_ROWS.forEach((row, i) => { for (let k = 0; k < sq.field[i]; k++) list.push(row[side]); for (let k = 0; k < sq.res[i]; k++) reserve[side].push(row[side]); });
+    list.slice(0, layout.length).forEach((type, k) => {
+      let [, , q, r] = layout[k]; if (side) { q = -q; r = -r; }
+      pieces.push({ id: pieces.length, side, type, q, r, f: big ? zFace(side) : side ? 3 : 0, rest: false, lordOf: k === 0 ? side : null });
+    });
+  }
+  return { game: GAME, task: CFG.task, turn: 0, ply: 1, acts: 1, winner: null, how: '', nextId: pieces.length, morale: [0, 0], dead: [[], []], cap: [], grain: [], decks: freshDecks(), pieces, reserve };
 }
 // 奪糧: a killed piece waits for its owner's next turn, then comes back (resting that turn):
 // blue on a free cell of its start column, red on the free R point nearest to where it fell
@@ -460,9 +503,9 @@ function settle(s, aid, did, hit, back, convert, gain) {
   const n = clone(s), A = by(n, aid), D = by(n, did), as = A.side, ds = D.side;
   n.morale[as] += gain[0]; n.morale[ds] += gain[1];
   const gone = [];
-  if (back) { gone.push(aid); n.morale[as] += CFG.lossMorale; }
+  if (back) { gone.push(aid); lossTo(n, A, ds); }
   if (hit) {
-    n.morale[ds] += CFG.lossMorale;
+    lossTo(n, D, as);
     if (convert) { D.side = as; D.rest = true; } else gone.push(did);
   }
   bury(n, gone);
@@ -540,11 +583,11 @@ function fightAll(s, aid, dids, ra, rds, ka, kds, converts) {
     const D = by(n, d), r = res[i];
     n.morale[D.side] += r.gain[1];
     if (r.hit) {
-      n.morale[D.side] += CFG.lossMorale;
+      lossTo(n, D, as);
       if (!dies && converts[i] && r.persuade) { D.side = as; D.rest = true; } else gone.push(d);
     }
   });
-  if (res.some(r => r.back)) { gone.push(aid); n.morale[as] += CFG.lossMorale; }
+  if (res.some(r => r.back)) { gone.push(aid); lossTo(n, A, by(n, dids[0]).side); }
   if (!gone.includes(aid)) A.acted = true;
   bury(n, gone);
   const used = [[aid, ka], ...dids.map((d, i) => [d, kds[i]])];
@@ -606,13 +649,13 @@ function fightMulti(s, aids, dids, ras, kas, rds, kds, converts) {
     const D = by(n, d), col = aids.map((_, ai) => res[ai][di]);
     n.morale[D.side] += col.find(r => r).gain[1]; // the defender rolled once, so count its morale once
     if (col.some(r => r && r.hit)) {
-      n.morale[D.side] += CFG.lossMorale;
+      lossTo(n, D, as);
       const conv = converts[di] && col.some((r, ai) => r && r.hit && r.persuade && !aDead[ai]);
       if (conv) { D.side = as; D.rest = true; } else gone.push(d);
     }
   });
   aids.forEach((a, ai) => {
-    if (aDead[ai]) { gone.push(a); n.morale[as] += CFG.lossMorale; }
+    if (aDead[ai]) { gone.push(a); lossTo(n, by(n, a), by(n, dids[0]).side); }
     else { const P = by(n, a); P.moved = true; P.acted = true; } // striking (as main or helper) is what tires a piece
   });
   bury(n, gone);
@@ -704,12 +747,19 @@ function endTurn(s) {
 const endAction = s => s.acts > 1 ? { ...s, acts: s.acts - 1 } : endTurn(s);
 const home = side => SPAWN[side];
 const armySize = (s, side) => s.pieces.filter(p => p.side === side).length + (s.dead ? s.dead[side].length : 0);
-const canRecruit = s => GAME !== 'grain' && CFG.recruitOn && s.acts === CFG.actions && s.morale[s.turn] >= CFG.recruit && armySize(s, s.turn) < CFG.army &&
+const recruitCost = (type = 'zu') => CFG.squad ? COST[type] : CFG.reserve ? 2 * COST.zu : CFG.recruit;
+// 組隊＋後備: the reserve types this side can call in now
+const callable = s => CFG.squad && s.reserve ? [...new Set(s.reserve[s.turn])].filter(t => COST[t] <= s.morale[s.turn]) : [];
+const canRecruit = s => GAME !== 'grain' && CFG.recruitOn && s.acts === CFG.actions && (CFG.squad || s.morale[s.turn] >= recruitCost()) && armySize(s, s.turn) < CFG.army &&
+  (!CFG.reserve || ((s.used || [0, 0])[s.turn] < CFG.reserve && s.recruitedPly !== s.ply)) &&
+  (!CFG.squad || (callable(s).length > 0 && s.recruitedPly !== s.ply)) &&
   home(s.turn).some(([q, r]) => !at(s, q, r));
-function recruit(s, q, r) {
+function recruit(s, q, r, type = 'zu') {
   const n = clone(s);
-  n.morale[n.turn] -= CFG.recruit;
-  n.pieces.push({ id: n.nextId++, side: n.turn, type: 'zu', q, r, f: zFace(n.turn), rest: true, lordOf: null });
+  n.morale[n.turn] -= recruitCost(type);
+  if (CFG.squad) { n.reserve = s.reserve.map(a => a.slice()); n.reserve[n.turn].splice(n.reserve[n.turn].indexOf(type), 1); n.recruitedPly = n.ply; }
+  if (CFG.reserve) { n.used = (s.used || [0, 0]).slice(); n.used[n.turn]++; n.recruitedPly = n.ply; }
+  n.pieces.push({ id: n.nextId++, side: n.turn, type, q, r, f: zFace(n.turn), rest: true, lordOf: null });
   return n;
 }
 
@@ -835,7 +885,8 @@ function aiRecruit(s) {
     const free = home(s.turn).filter(([q, r]) => !at(s, q, r));
     const back = bigMap() ? [s.turn ? -2 : 2, s.turn ? -2 : 2] : [0, s.turn ? -3 : 3];
     free.sort((a, b) => hd(a[0] - back[0], a[1] - back[1]) - hd(b[0] - back[0], b[1] - back[1]));
-    s = recruit(s, free[0][0], free[0][1]);
+    const t = callable(s).sort((a, b) => COST[b] - COST[a])[0] || 'zu'; // the computer calls the strongest piece it can afford
+    s = recruit(s, free[0][0], free[0][1], t);
   }
   return s;
 }
@@ -1777,7 +1828,7 @@ function draw() {
   }
   drawRest(svg);
   $('skip').textContent = state.acts > 1 ? `不攻擊，繼續下一次行動（還剩 ${state.acts - 1} 次）` : '不攻擊，結束回合';
-  $('hint').textContent = w !== null || ai ? '' : placing ? '點亮色格放置新卒。' : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : '點一隻己方棋子，或結束回合。';
+  $('hint').textContent = w !== null || ai ? '' : placing ? `點亮色格放置新的${typeof placing === 'string' ? unitName(placing) : '卒'}。` : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : '點一隻己方棋子，或結束回合。';
   const wait = i => state.dead && state.dead[i].length ? `（等重生：${state.dead[i].map(d => TYPES[d.type].name).join('、')}）` : '';
   $('morale').innerHTML = [0, 1].map(i => `<span style="color:var(--${i ? 'red' : 'blue'});margin-right:14px">${NAMES[i]}士氣 <b>${state.morale[i]}</b>${wait(i)}</span>`).join('');
   $('act').style.display = !UX2 && !ai && phase === 'move' && group.length ? 'flex' : 'none';
@@ -2012,7 +2063,7 @@ function drawTurnGlow(svg, shown) {
   }
 }
 function drawHud() {
-  const h = $('hud'); h.hidden = false; drawWins();
+  const h = $('hud'); h.hidden = false; drawWins(); drawSquad();
   const w = state.winner, ai = locked(), canEnd = w === null && !ai && !bt && (phase === 'move' || phase === 'attack');
   const round = w === 'draw' ? '~和局~' : w !== null ? `~${NAMES[w]}方${state.how}勝！~` : `~第${CN(roundOf(state))}回合~`;
   h.innerHTML = NAMES.map((n, i) => {
@@ -2022,15 +2073,47 @@ function drawHud() {
     const who = (aiTurn() && state.turn === i) || (mode < 2 && i !== mode) ? '（電腦）' : '';
     return `<div class="hc"><div class="rd" style="color:${col};visibility:${me ? 'visible' : 'hidden'}">${round}</div>` +
       `<div class="hb${me ? '' : ' off'}" style="background:${col}"><div class="big">${n}</div><div class="inf">` +
-      `<div>士氣 ${state.morale[i]}<button class="hrec${placing && me ? ' on' : ''}" ${recOk ? '' : 'disabled'} title="用 ${CFG.recruit} 士氣在己方後排補一隻卒">${placing && me ? '取消' : '增兵'}</button></div>` +
+      `<div>士氣 ${state.morale[i]}${squadOn() ? '' : `<button class="hrec${placing && me ? ' on' : ''}" ${recOk ? '' : 'disabled'} title="用 ${CFG.recruit} 士氣在己方後排補一隻卒">${placing && me ? '取消' : '增兵'}</button>`}</div>` +
       `<div>剩餘行動 ${acts}${who ? `<span style="font-size:12px">${who}</span>` : ''}</div></div></div>` +
-      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 ? ' must' : ''}" id="hend">結束回合</button>` : '<div class="gap"></div>') + `</div>`;
+      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 ? ' must' : ''}" id="hend">結束回合</button>` : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
   }).join('');
   if (tglow && performance.now() - tglow.t0 < TG_MS) {
     const box = h.querySelectorAll('.hb')[tglow.side], c = tgCol(tglow.side);
     if (box) box.animate([{ boxShadow: `0 0 0 0 ${c}00` }, { boxShadow: `0 0 18px 7px ${c}`, offset: .35 }, { boxShadow: `0 0 0 0 ${c}00` }], { duration: TG_MS, easing: 'ease-out' }).currentTime = performance.now() - tglow.t0;
   }
   for (const b of h.querySelectorAll('.hrec')) b.onclick = () => { if (!glowing()) $('rec').click(); };
+  for (const b of h.querySelectorAll('.res button')) b.onclick = () => { if (glowing()) return; placing = placing === b.dataset.t ? false : b.dataset.t; draw(); };
+}
+// 組隊＋後備 (第二部測試)
+const squadOn = () => CFG.squad && GAME === 'zhan' && !!state && !!state.reserve;
+const unitName = t => ({ zu: '步兵', qi: '騎兵', bu: '步兵' })[t] || TYPES[t].name;
+function reserveRow(i, mine) {
+  if (!squadOn()) return '';
+  const res = state.reserve[i], kinds = [...new Set(res)].sort((a, b) => COST[b] - COST[a]);
+  if (!kinds.length) return '<div class="res">後備：沒有了</div>';
+  const ok = mine && canRecruit(state);
+  return '<div class="res">後備：' + kinds.map(t => { const n = res.filter(x => x === t).length;
+    return mine ? `<button data-t="${t}" class="${placing === t ? 'on' : ''}" ${ok && COST[t] <= state.morale[i] ? '' : 'disabled'} title="用 ${COST[t]} 士氣在己方後排放一隻${unitName(t)}">${unitName(t)}${n > 1 ? '×' + n : ''}（${COST[t]}）</button>` : `${unitName(t)}${n > 1 ? '×' + n : ''} `; }).join('') + '</div>';
+}
+let squadDraft = null;
+function drawSquad() {
+  const box = $('squadbox'); if (!box) return;
+  box.hidden = !CFG.squad || GAME !== 'zhan'; if (box.hidden) return;
+  // edits go to a draft; the game only restarts when that side's 確定出兵 is pressed
+  if (!squadDraft) squadDraft = SQUAD.map(q => ({ field: q.field.slice(), res: q.res.slice() }));
+  box.innerHTML = [0, 1].map(side => { const sq = squadDraft[side], c = squadCost(sq), f = squadField(sq);
+    const changed = sq.field.join() !== SQUAD[side].field.join() || sq.res.join() !== SQUAD[side].res.join();
+    const btn = (k, i, d) => `<button data-s="${side}" data-k="${k}" data-i="${i}" data-d="${d}">${d > 0 ? '+' : '−'}</button>`;
+    return `<table><tr><th style="color:${side ? 'var(--red)' : 'var(--blue)'}">${NAMES[side]}方</th><th>cost</th><th>在場</th><th>後備</th></tr>` +
+      SQUAD_ROWS.map((row, i) => `<tr><td>${unitName(row[side])}</td><td>${COST[row[side]]}</td><td>${i ? btn('field', i, -1) : ''} ${sq.field[i]} ${i ? btn('field', i, 1) : ''}</td><td>${i ? btn('res', i, -1) + ' ' + sq.res[i] + ' ' + btn('res', i, 1) : '-'}</td></tr>`).join('') +
+      `<tr><td>合計</td><td class="${c > SQUAD_CAP ? 'bad' : ''}">${c}／${SQUAD_CAP}</td><td>${f}／${CFG.army}</td><td><button class="go${changed ? ' on' : ''}" data-go="${side}" ${changed ? '' : 'disabled'}>確定出兵</button></td></tr></table>`; }).join('');
+  for (const b of box.querySelectorAll('button')) b.onclick = () => {
+    if (b.dataset.go !== undefined) { const side = +b.dataset.go; SQUAD[side].field = squadDraft[side].field.slice(); SQUAD[side].res = squadDraft[side].res.slice(); reset(); sync(); return; }
+    const sq = squadDraft[+b.dataset.s], k = b.dataset.k, i = +b.dataset.i, d = +b.dataset.d, old = sq[k][i];
+    sq[k][i] += d;
+    if (sq[k][i] < 0 || sq.field[i] + sq.res[i] > SQUAD_MAX[i] || squadCost(sq) > SQUAD_CAP || squadField(sq) > CFG.army) sq[k][i] = old;
+    drawSquad();
+  };
   const e = $('hend'); if (e) e.onclick = () => { if (glowing()) return; placing = false; group = []; pend = null; passAction(true); startTurn(); sync(); };
 }
 // 斬將: the ways to win, listed under the HUD, each with a bar showing who is ahead on it right now
@@ -2170,7 +2253,8 @@ function clickCell(q, r) {
   if (state.winner !== null || locked() || bt || (UX2 && glowing())) return;
   if (placing) {
     if (home(state.turn).some(c => c[0] === q && c[1] === r) && !at(state, q, r)) {
-      state = recruit(state, q, r); log.push(`${state.ply}. ${NAMES[state.turn]}方增兵`); placing = false; draw(); sync();
+      const t = typeof placing === 'string' ? placing : 'zu';
+      state = recruit(state, q, r, t); log.push(`${state.ply}. ${NAMES[state.turn]}方增兵${squadOn() ? '：' + unitName(t) : ''}`); placing = false; draw(); sync();
     }
     return;
   }
@@ -2260,7 +2344,9 @@ $('two').onchange = e => { CFG.actions = +e.target.value; reset(); sync(); };
 $('map').onchange = e => { CFG.map = e.target.value; applyGame(GAME); reset(); sync(); };
 $('recon').onchange = e => { CFG.recruitOn = e.target.checked; reset(); sync(); };
 $('zrounds').onchange = e => { CFG.zRounds = +e.target.value; reset(); sync(); };
-$('rec').onclick = () => { placing = !placing; draw(); };
+$('rec').onclick = () => { placing = placing ? false : squadOn() ? callable(state).sort((a, b) => COST[b] - COST[a])[0] || false : true; draw(); };
+$('squad').onchange = e => { CFG.squad = e.target.checked; reset(); sync(); };
+CFG.squad = $('squad').checked;
 $('cw').onclick = () => { pend.f = (pend.f + 1) % 6; draw(); };
 $('ccw').onclick = () => { pend.f = (pend.f + 5) % 6; draw(); };
 $('reset').onclick = () => { reset(); sync(); };
@@ -2279,7 +2365,7 @@ const roomRef = code => dbm.doc('games/' + code);
 const setStat = t => { $('onstat').textContent = t; };
 function leaveRoom() { if (online && online.unsub) online.unsub(); online = null; setStat(''); }
 function payload() {
-  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } };
+  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } };
 }
 async function flush() {
   if (wq.busy) { wq.dirty = true; return; }
@@ -2309,7 +2395,7 @@ function applyRemote(d) {
     applyGame(g); $('title').hidden = true;
     state = st; log = JSON.parse(d.log); if (d.dice) setDice(JSON.parse(d.dice)); bt = d.bt ? JSON.parse(d.bt) : null;
     phase = d.phase; moved = d.moved || []; group = []; pend = null; placing = false; before = null;
-    if (d.cfg) { CFG.actions = d.cfg.actions; $('two').value = CFG.actions; CFG.rest = d.cfg.rest !== false; $('rest').checked = CFG.rest; CFG.flank = !!d.cfg.flank; $('flank').checked = CFG.flank; CFG.formAll = !!d.cfg.formAll; $('formall').checked = CFG.formAll; CFG.formDef = d.cfg.formDef !== false; $('formdef').checked = CFG.formDef; CFG.terrain = d.cfg.terrain !== false; $('terrain').checked = CFG.terrain; CFG.fort = d.cfg.fort === undefined ? 1 : +d.cfg.fort; $('fort').value = CFG.fort; CFG.map = d.cfg.map || 'big'; $('map').value = CFG.map; CFG.recruitOn = d.cfg.recruitOn !== false; $('recon').checked = CFG.recruitOn; CFG.zRounds = +d.cfg.zRounds || 0; $('zrounds').value = CFG.zRounds; applyGame(GAME); }
+    if (d.cfg) { CFG.actions = d.cfg.actions; $('two').value = CFG.actions; CFG.rest = d.cfg.rest !== false; $('rest').checked = CFG.rest; CFG.flank = !!d.cfg.flank; $('flank').checked = CFG.flank; CFG.formAll = !!d.cfg.formAll; $('formall').checked = CFG.formAll; CFG.formDef = d.cfg.formDef !== false; $('formdef').checked = CFG.formDef; CFG.terrain = d.cfg.terrain !== false; $('terrain').checked = CFG.terrain; CFG.fort = d.cfg.fort === undefined ? 1 : +d.cfg.fort; $('fort').value = CFG.fort; CFG.map = d.cfg.map || 'big'; $('map').value = CFG.map; CFG.recruitOn = d.cfg.recruitOn !== false; $('recon').checked = CFG.recruitOn; CFG.zRounds = +d.cfg.zRounds || 0; $('zrounds').value = CFG.zRounds; CFG.squad = !!d.cfg.squad; $('squad').checked = CFG.squad; if (d.cfg.sq) { d.cfg.sq.forEach((q, i) => { SQUAD[i].field = q.field.slice(); SQUAD[i].res = q.res.slice(); }); squadDraft = null; } applyGame(GAME); }
     draw();
   } finally { applying = false; }
 }
@@ -2375,7 +2461,7 @@ async function openRoom(code, create) {
     if (create) {
       reset(); players = [myId, null]; seat = 0;
       online = { code, seat, ref, local: 1, seen: 1, players };
-      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds } });
+      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } });
     } else {
       const snap = await ref.get();
       if (!snap.exists) return setStat('找不到這個房間碼');
