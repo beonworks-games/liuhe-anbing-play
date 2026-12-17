@@ -122,7 +122,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
   <label class="box">地形圖塊（測試）：<select id="tiles"><option value="gemink" selected>Gemini 水墨淡彩</option><option value="gem">Gemini 俯視豪邁</option><option value="ink">水墨淡彩（程式畫）</option><option value="paint">厚塗（第一版）</option><option value="">不用（純色格子）</option></select> 只改畫面，不影響規則。</label>
   <label class="box"><input type="checkbox" id="formdef" checked> 陣的夾角守 +1：用「陣」一起移動過的那一組，朝向成員之間夾角的那幾面守 +1（綠字）；陣一直維持到有成員單獨移動、轉向、陣亡或被招降。切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="terrain" checked> 地形（斬將）：山、林、河（關掉＝全部平地）。切換會重新開局。</label>
-  <label class="box">據點（斬將）：<select id="fort"><option value="0">不用</option><option value="1" selected>使用</option></select>（大地圖：地圖上的兩個；小地圖：中央一個）。據點在山上（算山）。棋子停在據點上就佔領它，離開後仍屬於己方，直到敵方停進沒人守的據點才易主。回合開始時，每佔一個據點士氣 +1。切換會重新開局。</label>
+  <label class="box">據點（斬將）：<select id="fort"><option value="0">不用</option><option value="1" selected>使用</option></select>（大地圖：地圖上的兩個；小地圖：中央一個）。據點在山上（算山）。要有己方棋子停駐在據點上才算佔領，棋子一離開就不算。回合開始時，每佔一個據點士氣 +1。切換會重新開局。</label>
   <label class="box"><input type="checkbox" id="rest" checked> 棋子出手攻擊後休息一回合（只移動不攻擊不用休息；取消＝攻擊後也不用休息）。同一回合內每隻棋仍只能動一次。切換會重新開局。</label>
   <div class="box mut"><b>規則</b><br>
     1. 每回合行動次數見下方選項（預設 2 次；藍方開局第一回合只有 1 次，抵銷先手優勢）。每次移動 1 隻棋或一個陣（2–3 隻相連同向，可向任何方向直線齊走，以最慢者為準，全員保持原本面向），之後可讓移動過的 1 隻棋出手。<br>
@@ -133,7 +133,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
     5. 攻方擲到「說」並打贏，可招降任何敵人，包括主公。招降的棋子下回合起可用。<br>
     6. 雙方擲到士氣都累積；每失一子，失方士氣 +2。回合開始時用 5 士氣在<span id="recwhere">己方後排</span>補一隻卒（全軍上限 7）。<br>
     7. <span id="winrule"></span><br>
-    8. <b>地形（斬將，可在下方關閉）：</b><b>山</b>：站在山上的棋，每一面守 +1。<b>林</b>：林中的棋只會被主攻者攻擊（夾擊夥伴和陣的其他成員打不到它）。<b>河</b>：可以涉水進入。陣的夾角：用陣移動過的一組，朝向成員之間夾角的面守 +1，直到有成員單獨移動、轉向或離開。走進山、林、河都要停下（陣也一樣）；已經在山上的棋，沿相連的山照常行走，下山也照常。從河出發只能走 1 格；騎兵從林出發也只能走 1 格。<b>據點</b>：在山上，移動和守 +1 都和山一樣。停在據點上就佔領，離開後仍屬於己方（「據點」字變白、發出佔領方的顏色），直到敵方停進去才易主。回合開始時每佔一個士氣 +1；有回合上限時，時限到佔較多據點的一方勝。棋子站在地形上時，左邊的小圓圈標示腳下的地形。<br>
+    8. <b>地形（斬將，可在下方關閉）：</b><b>山</b>：站在山上的棋，每一面守 +1。<b>林</b>：林中的棋只會被主攻者攻擊（夾擊夥伴和陣的其他成員打不到它）。<b>河</b>：可以涉水進入。陣的夾角：用陣移動過的一組，朝向成員之間夾角的面，每有一位成員夾著那一格就守 +1（兩旁都有成員時 +2），直到有成員單獨移動、轉向或離開。走進山、林、河都要停下（陣也一樣）；已經在山上的棋，沿相連的山照常行走，下山也照常。從河出發只能走 1 格；騎兵從林出發也只能走 1 格。<b>據點</b>：在山上，移動和守 +1 都和山一樣。要有己方棋子停駐在上面才算佔領（「據點」字變白、發出佔領方的顏色），棋子離開就不算了。回合開始時每佔一個士氣 +1；有回合上限時，時限到佔較多據點的一方勝。棋子站在地形上時，左邊的小圓圈標示腳下的地形。<br>
     棋子每邊寫「攻/守」，數字固定朝外。兩棋相鄰時，一方的攻正對另一方的守。
   </div>
   <div class="box"><b>角色骰與命運卡</b><div id="ref" class="mut"></div></div>
@@ -400,13 +400,12 @@ function applyMove(s, m) {
   const ids = m.map(o => o.id);
   n.forms = (s.forms || []).filter(F => !F.ids.some(id => ids.includes(id)));
   if (m.length > 1) n.forms.push({ ids, f: m[0].f });
-  // a piece that stops on a 據點 takes it; the fort stays theirs after they leave, until an enemy stops on it
-  n.fortOwn = { ...(s.fortOwn || {}) };
-  for (const o of m) if (terr(o.q, o.r) === 'fort') n.fortOwn[o.q + ',' + o.r] = by(n, o.id).side;
   if (GAME === 'grain') grainCheck(n);
   return n;
 }
-const fortsOf = (s, side) => Object.keys(TERR).filter(k => TERR[k] === 'fort' && (s.fortOwn || {})[k] === side).length;
+// a 據點 is held only while one of your pieces stands on it (2026-12-17: the holder has to leave a piece there)
+const fortHolder = (s, k) => { const p = s.pieces.find(p => p.q + ',' + p.r === k); return p ? p.side : undefined; };
+const fortsOf = (s, side) => Object.keys(TERR).filter(k => TERR[k] === 'fort' && fortHolder(s, k) === side).length;
 function attacks(s, m) {
   const out = [];
   for (const o of m) { const p = by(s, o.id); for (const e of s.pieces) if (e.side !== s.turn && dist(p, e) === 1) out.push([o.id, e.id]); }
@@ -415,7 +414,8 @@ function attacks(s, m) {
 
 // ---- 陣的夾角 (0.10, option formDef): only a group that was moved as a formation (state.forms) counts as a 陣.
 // It lasts while every member is still there, on the same side, with the formation's facing and touching another member;
-// a member's face that looks at a cell also touching another member (the notch between them) gets defence +1 ----
+// a member's face that looks at a cell also touching another member (the notch between them) gets defence +1 for each
+// such member (2026-12-17: it stacks, so a face with a fellow member on both sides of that cell gets +2) ----
 function liveForm(s, F) {
   const ps = F.ids.map(id => by(s, id));
   if (ps.some(p => !p) || ps.some(p => p.side !== ps[0].side || p.f !== F.f)) return null;
@@ -424,12 +424,14 @@ function liveForm(s, F) {
 function formDef(s, P, dir) {
   if (!CFG.formDef) return 0;
   const c = { q: P.q + DIRS[dir][0], r: P.r + DIRS[dir][1] };
+  let best = 0;
   for (const F of s.forms || []) {
     if (!F.ids.includes(P.id)) continue;
     const ps = liveForm(s, F);
-    if (ps && !ps.some(o => o.q === c.q && o.r === c.r) && ps.some(o => o.id !== P.id && dist(o, P) === 1 && dist(o, c) === 1)) return 1; // a face pointing at a fellow member needs no guard
+    if (!ps || ps.some(o => o.q === c.q && o.r === c.r)) continue; // a face pointing at a fellow member needs no guard
+    best = Math.max(best, ps.filter(o => o.id !== P.id && dist(o, P) === 1 && dist(o, c) === 1).length);
   }
-  return 0;
+  return best;
 }
 
 // ---- battle ----
@@ -1687,12 +1689,12 @@ function draw() {
       if (!tl) c.setAttribute('fill', can ? TCOL[tr][1] : TCOL[tr][0]);
       else if (tr === 'fort') c.setAttribute('fill', can ? 'rgba(255,240,160,.6)' : 'rgba(230,194,41,.35)');
       if (tr === 'fort') el('polygon', { points: hexPts(S - 5), transform: `translate(${x},${y})`, fill: 'none', stroke: '#e6c229', 'stroke-width': 5, 'pointer-events': 'none' }, svg);
-      const own = tr === 'fort' ? (state.fortOwn || {})[q + ',' + r] : undefined;
-      if (tr === 'fort') { // the 據點 sits on a hill: a small 山 under its name; once taken, the name turns white and glows in the holder's colour
+      const own = tr === 'fort' ? fortHolder(state, q + ',' + r) : undefined;
+      if (tr === 'fort') { // the 據點 sits on a hill: a small 山 under its name; while a piece stands on it, the name turns white and glows in the holder's colour
         el('text', { x, y: y + 27, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 15, 'font-weight': 900, fill: '#fff', stroke: TCOL.hill[2], 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, svg).textContent = TERRAIN.hill;
         if (own !== undefined) { const gc = SIDECOL[own]; el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 22, 'font-weight': 900, fill: '#fff', stroke: gc, 'stroke-width': 3, 'paint-order': 'stroke', style: `filter:drop-shadow(0 0 3px ${gc}) drop-shadow(0 0 7px ${gc}) drop-shadow(0 0 12px ${gc})`, 'pointer-events': 'none' }, svg).textContent = TERRAIN.fort; }
       }
-      if (own !== undefined) { /* taken fort: its glowing name is drawn above */ }
+      if (own !== undefined) { /* held fort: its glowing name is drawn above */ }
       else if (tl) el('text', { x, y: tr === 'fort' ? y : y + 27, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': tr === 'fort' ? 22 : 17, 'font-weight': 900, fill: '#fff', stroke: TCOL[tr][2], 'stroke-width': 4, 'paint-order': 'stroke', 'pointer-events': 'none' }, svg).textContent = TERRAIN[tr];
       else el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 26, 'font-weight': 800, fill: TCOL[tr][2], 'pointer-events': 'none' }, svg).textContent = TERRAIN[tr];
     }
