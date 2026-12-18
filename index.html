@@ -169,7 +169,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
     3b. <b>夾擊（預設開啟，可在下方取消）：</b>主攻者出手時，和目標相鄰、沒休息、本回合沒動過的己方棋子可加入：各自擲骰、用面向目標的那一面和對方比。任何一隻贏，目標就倒；任何一隻被反殺就陣亡。加入的夥伴視同出手，之後要休息。守方友軍不會跟著還擊，範圍只由主攻者相鄰的敵人決定。<br>
     4. 擲到自己的名字先翻命運卡。「避」優先於任何攻擊。<br>
     5. 攻方擲到「說」並打贏，可招降任何敵人，包括主公。招降的棋子下回合起可用。<br>
-    6. 雙方擲到士氣都累積；每失一子，失方士氣 +2。回合開始時用 5 士氣在<span id="recwhere">己方後排</span>補一隻卒（全軍上限 7）。<br>
+    6. 雙方擲到士氣都累積；每失一子，失方士氣 +2。每回合可用 5 士氣在<span id="recwhere">己方後排</span>補一隻卒（回合中任何時候、選下一步移動時都可以，不算行動；新兵當回合休息；全軍上限 7）。<br>
     7. <span id="winrule"></span><br>
     8. <b>地形（斬將，可在下方關閉）：</b><b>山</b>：站在山上的棋，每一面守 +1。<b>林</b>：林中的棋只會被主攻者攻擊（夾擊夥伴和陣的其他成員打不到它）。<b>河</b>：可以涉水進入。陣的夾角：用陣移動過的一組，朝向成員之間夾角的面，每有一位成員夾著那一格就守 +1（兩旁都有成員時 +2），直到有成員單獨移動、轉向或離開。走進山、林、河都要停下（陣也一樣）；已經在山上的棋，沿相連的山照常行走，下山也照常。從河出發只能走 1 格；騎兵從林出發也只能走 1 格。<b>據點</b>：在山上，移動和守 +1 都和山一樣。要有己方棋子停駐在上面才算佔領（「據點」字變白、發出佔領方的顏色），棋子離開就不算了。回合開始時每佔一個士氣 +1；有回合上限時，時限到佔較多據點的一方勝。棋子站在地形上時，左邊的小圓圈標示腳下的地形。<br>
     棋子每邊寫「攻/守」，數字固定朝外。兩棋相鄰時，一方的攻正對另一方的守。
@@ -776,7 +776,7 @@ const armySize = (s, side) => s.pieces.filter(p => p.side === side).length + (s.
 const recruitCost = (type = 'zu') => CFG.squad ? COST[type] : CFG.reserve ? 2 * COST.zu : CFG.recruit;
 // 組隊＋後備: the reserve types this side can call in now
 const callable = s => CFG.squad && s.reserve ? [...new Set(s.reserve[s.turn])].filter(t => COST[t] <= s.morale[s.turn]) : [];
-const canRecruit = s => GAME !== 'grain' && CFG.recruitOn && s.acts === CFG.actions && (CFG.squad || s.morale[s.turn] >= recruitCost()) && armySize(s, s.turn) < CFG.army &&
+const canRecruit = s => GAME !== 'grain' && CFG.recruitOn && (CFG.squad || s.morale[s.turn] >= recruitCost()) && armySize(s, s.turn) < CFG.army &&
   (!CFG.reserve || ((s.used || [0, 0])[s.turn] < CFG.reserve && s.recruitedPly !== s.ply)) &&
   (!CFG.squad || (callable(s).length > 0 && s.recruitedPly !== s.ply)) &&
   home(s.turn).some(([q, r]) => !at(s, q, r));
@@ -1511,6 +1511,8 @@ const aiTurn = () => mode < 2 && state.turn !== mode && state.winner === null;
 let online = null, applying = false;
 // true whenever the local player may not act: computer's turn, opponent's turn, spectating, no room yet
 const locked = () => aiTurn() || (mode === 3 && (!online || online.seat < 0 || state.turn !== online.seat));
+// 增兵: any time in the turn while choosing a move (not halfway through an attack), once per turn
+const recNow = () => phase === 'move' && !bt && canRecruit(state);
 const mineBattle = () => mode !== 3 || (online && online.seat >= 0 && online.seat === bt.as);
 
 function reset() {
@@ -1854,7 +1856,7 @@ function draw() {
   }
   drawRest(svg);
   $('skip').textContent = state.acts > 1 ? `不攻擊，繼續下一次行動（還剩 ${state.acts - 1} 次）` : '不攻擊，結束回合';
-  $('hint').textContent = w !== null || ai ? '' : placing ? `點亮色格放置新的${typeof placing === 'string' ? unitName(placing) : '卒'}。` : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : (state.pieces.some(p => p.side === state.turn && !busy(p)) || canRecruit(state) ? '點一隻己方棋子，或結束回合。' : '沒有棋子能再行動了（出手攻擊過的棋要休息一回合，增兵只能在回合開始時），請按「結束回合」。');
+  $('hint').textContent = w !== null || ai ? '' : placing ? `點亮色格放置新的${typeof placing === 'string' ? unitName(placing) : '卒'}。` : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : (state.pieces.some(p => p.side === state.turn && !busy(p)) || recNow() ? '點一隻己方棋子，或結束回合。' : '沒有棋子能再行動了（出手攻擊過的棋要休息一回合），請按「結束回合」。');
   const wait = i => state.dead && state.dead[i].length ? `（等重生：${state.dead[i].map(d => TYPES[d.type].name).join('、')}）` : '';
   $('morale').innerHTML = [0, 1].map(i => `<span style="color:var(--${i ? 'red' : 'blue'});margin-right:14px">${NAMES[i]}士氣 <b>${state.morale[i]}</b>${wait(i)}</span>`).join('');
   $('act').style.display = !UX2 && !ai && phase === 'move' && group.length ? 'flex' : 'none';
@@ -1863,7 +1865,7 @@ function draw() {
   $('after').style.display = !ai && phase === 'attack' && !bt ? 'flex' : 'none';
   $('back').hidden = !before; // nothing to take back once the action has been fought out
   $('passrow').style.display = !ai && phase === 'move' && !group.length ? 'flex' : 'none';
-  $('rec').hidden = w !== null || ai || !canRecruit(state);
+  $('rec').hidden = w !== null || ai || !recNow();
   $('rec').textContent = placing ? '取消增兵' : `增兵（用 ${CFG.recruit} 士氣）`;
   if (UX2) {
     drawHud();
@@ -2226,18 +2228,18 @@ function drawHud() {
   const h = $('hud'); h.hidden = false; drawWins(); drawSquad();
   const w = state.winner, ai = locked(), canEnd = w === null && !ai && !bt && (phase === 'move' || phase === 'attack');
   // nothing left to do but 結束回合 (every own piece has moved or is resting, and 增兵 is only at the start of a turn): say so
-  const stuck = canEnd && phase === 'move' && !placing && !state.pieces.some(p => p.side === state.turn && !busy(p)) && !canRecruit(state);
+  const stuck = canEnd && phase === 'move' && !placing && !state.pieces.some(p => p.side === state.turn && !busy(p)) && !recNow();
   const round = w === 'draw' ? '~和局~' : w !== null ? `~${NAMES[w]}方${state.how}勝！~` : `~第${CN(roundOf(state))}回合~`;
   h.innerHTML = NAMES.map((n, i) => {
     const me = w === null ? state.turn === i : w === i, col = i ? 'var(--red)' : 'var(--blue)';
-    const recOk = me && w === null && !ai && canRecruit(state);
+    const recOk = me && w === null && !ai && recNow();
     const acts = state.turn === i && w === null ? state.acts - (phase === 'attack' ? 1 : 0) : '-';
     const who = (aiTurn() && state.turn === i) || (mode < 2 && i !== mode) ? '（電腦）' : '';
     return `<div class="hc"><div class="rd" style="color:${col};visibility:${me ? 'visible' : 'hidden'}">${round}</div>` +
       `<div class="hb${me ? '' : ' off'}" style="background:${col}"><div class="big">${n}</div><div class="inf">` +
       `<div>士氣 ${state.morale[i]}${squadOn() ? '' : `<button class="hrec${placing && me ? ' on' : ''}" ${recOk ? '' : 'disabled'} title="用 ${CFG.recruit} 士氣在己方後排補一隻卒">${placing && me ? '取消' : '增兵'}</button>`}</div>` +
       `<div>剩餘行動 ${acts}${who ? `<span style="font-size:12px">${who}</span>` : ''}</div></div></div>` +
-      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 || stuck ? ' must' : ''}${stuck ? ' stuck' : ''}" id="hend">結束回合</button>` + (stuck ? '<div class="stk">沒有棋子能再行動了（出手攻擊過的棋要休息一回合，增兵只能在回合開始時），請按「結束回合」。</div>' : '') : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
+      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 || stuck ? ' must' : ''}${stuck ? ' stuck' : ''}" id="hend">結束回合</button>` + (stuck ? '<div class="stk">沒有棋子能再行動了（出手攻擊過的棋要休息一回合），請按「結束回合」。</div>' : '') : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
   }).join('');
   if (tglow && performance.now() - tglow.t0 < TG_MS) {
     const box = h.querySelectorAll('.hb')[tglow.side], c = tgCol(tglow.side);
@@ -2253,7 +2255,7 @@ function reserveRow(i, mine) {
   if (!squadOn()) return '';
   const res = state.reserve[i], kinds = [...new Set(res)].sort((a, b) => COST[b] - COST[a]);
   if (!kinds.length) return '<div class="res">後備：沒有了</div>';
-  const ok = mine && canRecruit(state);
+  const ok = mine && recNow();
   return '<div class="res">後備：' + kinds.map(t => { const n = res.filter(x => x === t).length;
     return mine ? `<button data-t="${t}" class="${placing === t ? 'on' : ''}" ${ok && COST[t] <= state.morale[i] ? '' : 'disabled'} title="用 ${COST[t]} 士氣在己方後排放一隻${unitName(t)}">${unitName(t)}${n > 1 ? '×' + n : ''}（${COST[t]}）</button>` : `${unitName(t)}${n > 1 ? '×' + n : ''} `; }).join('') + '</div>';
 }
