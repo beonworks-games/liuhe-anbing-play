@@ -66,14 +66,12 @@ button.on,button.go{background:var(--ink);color:var(--bg)}
 #fight .mid button{font-weight:700}
 /* 命運卡：戰鬥面板旁的卡，和翻牌動畫用的同一個樣子（字級跟著卡寬縮放） */
 #fight .fc,#fatefx .fc{flex:0 0 auto;width:116px;aspect-ratio:.7;container-type:inline-size;color:#fff;border-radius:3px;padding:6px;box-sizing:border-box;display:flex;flex-direction:column;box-shadow:0 6px 18px rgba(0,0,0,.35);text-align:left}
-#fight .fc{pointer-events:auto;flex:0 1 116px;min-width:56px}
+#fight .fc{pointer-events:auto;position:absolute;width:116px;z-index:1}
 #fight .fc.hide{visibility:hidden}
-#fight .fc.ph{visibility:hidden;box-shadow:none}
 #fight .inf{min-height:calc(var(--il,3) * 14.3px + 4px)}
 #fight .ft{min-height:52px;align-content:flex-start}
 #fight{max-width:100%;box-sizing:border-box}
 #fight .cd h3{overflow:hidden;text-overflow:ellipsis}
-#fight .fc.ph{min-width:56px}
 .fc .fh{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;font-size:11cqw;line-height:1.2;white-space:nowrap}
 .fc .fh span{font-size:7.5cqw;font-weight:600;opacity:.9}
 .fc .fi{margin:3cqw 0;flex:1 1 auto;min-height:0;background:radial-gradient(ellipse at 30% 35%,#f8f3e6 0,#e6dcc4 55%,#bfb08c 100%);border:1px solid rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;font-size:40cqw;font-weight:900;color:rgba(60,45,25,.28);font-family:"Noto Serif TC",serif}
@@ -1979,13 +1977,17 @@ function placeFight(t) {
   t.style.bottom = ''; t.style.right = 'auto';
   // worked out once when the fight opens, then kept: the panels stay put from the first press to 繼續
   const key = [bt.aids, bt.dids, br.width, sr.width].join('|');
-  if (fightLock && fightLock.key === key && t.offsetHeight <= fightLock.h + 1) { t.style.left = fightLock.left; t.style.top = fightLock.top; return; }
+  if (fightLock && fightLock.key === key && t.offsetHeight <= fightLock.h + 1) { t.style.left = fightLock.left; t.style.top = fightLock.top; return false; }
+  const again = !!fightLock && fightLock.bt === bt; // the same fight, re-laid out (夾擊 ticked or unticked): the caller slides the panels over
   t.style.left = '0px'; t.style.top = '0px';
   const w = t.offsetWidth, h = t.offsetHeight, gap = Math.max(16, H * k * 0.45);
   const top = oy, bot = oy + VB[3] * k, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const up = y0 - gap - h, down = y1 + gap;
   const fitUp = up >= top - 6, fitDown = down + h <= bot + 6;
-  let ty, tx = Math.max(0, Math.min(br.width - w, cx - w / 2));
+  // the middle of the panels (the arrow between the two sides) sits right over the fighters' centre of gravity; only off-centre when the board is too narrow
+  const gx = pts.reduce((a, p) => a + X(p[0]), 0) / pts.length, arw = t.querySelector('.arw');
+  const mid = arw ? (r => r.left + r.width / 2)(arw.getBoundingClientRect()) - t.getBoundingClientRect().left : w / 2; // (an svg has no offsetLeft)
+  let ty, tx = Math.max(0, Math.min(br.width - w, gx - mid));
   if (fitUp && fitDown) ty = cy > (top + bot) / 2 ? up : down; // room both ways: towards the middle of the board
   else if (fitUp || fitDown) ty = fitUp ? up : down;
   else {
@@ -1994,9 +1996,28 @@ function placeFight(t) {
     if (Rr + w <= br.width) { tx = Rr; ty = sy; } else if (L >= 0) { tx = L; ty = sy; } else ty = up;
   }
   t.style.left = Math.round(tx) + 'px'; t.style.top = Math.round(ty) + 'px';
-  fightLock = { key, h, left: t.style.left, top: t.style.top };
+  fightLock = { key, h, left: t.style.left, top: t.style.top, bt };
+  return again;
 }
 let fightLock = null;
+// flipped 命運卡: beside the outermost panel of the owner's side, stacking outward; kept on screen if it would run off it
+function placeFateCards(t) {
+  const fr = t.getBoundingClientRect(), gap = 8;
+  const rel = e => { const r = e.getBoundingClientRect(); return { l: r.left - fr.left, r: r.right - fr.left, t: r.top - fr.top }; };
+  const cds = side => [...t.querySelectorAll('.cd[data-f]')].filter(e => (side ? bt.dids : bt.aids).includes(+e.dataset.f)).map(rel);
+  for (const side of [0, 1]) {
+    const own = cds(side); if (!own.length) continue;
+    let edge = side ? Math.max(...own.map(c => c.r)) + gap : Math.min(...own.map(c => c.l)) - gap;
+    for (const e of [...t.querySelectorAll('.fc[data-o]')].filter(e => (side ? bt.dids : bt.aids).includes(+e.dataset.o))) {
+      e.style.width = Math.round(own[0].r - own[0].l) + 'px'; // as wide as a panel
+      const w = e.offsetWidth;
+      let x = side ? edge : edge - w;
+      x = Math.max(4 - fr.left, Math.min(document.documentElement.clientWidth - 4 - fr.left - w, x)); // may reach past the board, never off the screen
+      e.style.left = Math.round(x) + 'px'; e.style.top = Math.round(own[0].t) + 'px';
+      edge = side ? x + w + gap : x - gap;
+    }
+  }
+}
 // 翻開命運卡：三張蓋著的牌，抽中的那張翻開，另外兩張淡出，翻開的牌再飛到角色面板旁
 let fateKey = null, fateRun = null;
 const fateDone = new Set();
@@ -2065,8 +2086,8 @@ function drawFight() {
   const R = bt.res, dead = result ? bt.aids.map((a, ai) => R[ai].some(r => r && r.back)) : [];
   const can = result ? convertible() : [], choose = result && can.some(Boolean) && human(bt.as) && mineBattle();
   // 命運卡: once flipped, the card itself stands beside its fighter's panel (hidden until its flip animation has landed there)
-  // a fighter that can draw one keeps an empty place for it from the start, so the panels never change size during the fight
-  const fate = (id, k, key) => !TYPES[by(state, id).type].fate.length ? '' : k === null || k === undefined || !result ? '<div class="fc ph"></div>' : fateCard(by(state, id), k, key, !fateDone.has(key));
+  // it floats just outside the panels (the attacker's on the left, the defender's on the right), so the panels never move or resize for it
+  const fate = (id, k, key) => k === null || k === undefined || !result ? '' : fateCard(by(state, id), k, key, !fateDone.has(key)).replace('<div class="fc', `<div data-o="${id}" class="fc`);
   // 擲骰／翻牌／繼續 go on a card of the side that presses them: against the computer that is always the human's own side
   // Every side does its own pressing on a card of its own colour: 擲骰 and 翻開命運卡 for each side that has to act,
   // 繼續 for the side whose turn it is. A computer side presses nothing: its part happens by itself.
@@ -2096,8 +2117,8 @@ function drawFight() {
     if (result) ft = dead[i] ? '敗' : bt.dids.some((d, di) => R[i][di] && R[i][di].hit) ? '勝' : '平';
     ft += ctlAt('a', i);
     const fl = bt.step === 'ready' && i === 0 && human(bt.as) && mineBattle() ? bt.cand.map(c => `<label class="sm" style="display:block"><input type="checkbox" class="as" data-id="${c}" ${bt.aids.includes(c) ? 'checked' : ''}> 夾擊：${nm(c)}</label>`).join('') : '';
-    return `<div class="cd" style="background:${colA}"><h3>${tag} - ${esc(longName(T))}</h3>${cube(faces(a, rolled ? bt.ras[i] : undefined, rolling ? bt.flash[i] : undefined), rolled && !rolling, result && dead[i])}` +
-      `<div class="inf">` + (o ? `<div class="sm">被反殺機會 ${pct(o.back[i])}</div>` : '') + fl + heaven('a', i) + `</div><div class="ft">${ft}</div></div>` + fate(a, bt.kas && bt.kas[i], 'a' + i);
+    return fate(a, bt.kas && bt.kas[i], 'a' + i) + `<div class="cd" data-f="${a}" style="background:${colA}"><h3>${tag} - ${esc(longName(T))}</h3>${cube(faces(a, rolled ? bt.ras[i] : undefined, rolling ? bt.flash[i] : undefined), rolled && !rolling, result && dead[i])}` +
+      `<div class="inf">` + (o ? `<div class="sm">被反殺機會 ${pct(o.back[i])}</div>` : '') + fl + heaven('a', i) + `</div><div class="ft">${ft}</div></div>`;
   }).join('');
   const dCards = bt.dids.map((d, di) => {
     const T = TYPES[by(state, d).type], hit = result && R.some(row => row[di] && row[di].hit);
@@ -2105,18 +2126,27 @@ function drawFight() {
     if (result) ft = hit ? '敗' + (choose && can[di] ? ` <button class="kl" data-i="${di}">殺</button><button class="cv2" data-i="${di}">招降</button>` : '') : bt.aids.some((a, ai) => R[ai][di] && R[ai][di].back) ? '勝' : '守住';
     ft += ctlAt('d', di);
     const lines = result ? bt.aids.map((a, ai) => { const r = R[ai][di]; if (!r) return ''; return `<div class="sm res">${r.canA ? `攻 ${r.aAtk} 對守 ${r.dDef}` : '這面不能出手'}；${r.canD ? `還擊 ${r.dAtk} 對守 ${r.aDef}` : '不能還擊'}</div>`; }).join('') : '';
-    return `<div class="cd" style="background:${colD}"><h3>守 - ${esc(longName(T))}</h3>${cube(faces(d, rolled ? bt.rds[di] : undefined, rolling ? bt.flash[na + di] : undefined), rolled && !rolling, hit)}` +
+    return `<div class="cd" data-f="${d}" style="background:${colD}"><h3>守 - ${esc(longName(T))}</h3>${cube(faces(d, rolled ? bt.rds[di] : undefined, rolling ? bt.flash[na + di] : undefined), rolled && !rolling, hit)}` +
       `<div class="inf">` + (o ? `<div class="sm">擊敗機會 ${pct(o.hit[di])}</div>` : '') + lines + heaven('d', di) + `</div><div class="ft">${ft}</div></div>` + fate(d, bt.kds && bt.kds[di], 'd' + di);
   });
   const mid = '';
   // one breathing arrow from the attacking side to each defending side (defenders grouped by side, ready for more than two players)
   const groups = [...new Set(bt.dids.map(d => by(state, d).side))].map(sd => bt.dids.map((d, di) => by(state, d).side === sd ? di : -1).filter(i => i >= 0));
   const arrow = `<svg class="arw" viewBox="0 0 40 40" aria-hidden="true"><polygon points="2,13 22,13 22,3 38,20 22,37 22,27 2,27" fill="#fff" stroke="${colA}" stroke-width="3" stroke-linejoin="round"/></svg>`;
+  const before = Object.fromEntries([...t.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.getBoundingClientRect()]));
   t.innerHTML = `<div class="side2">${aCards}</div>` +
-    groups.map(g => arrow + `<div class="side2">${g.map(i => dCards[i]).join('')}</div>`).join('') + (mid ? `<div class="mid">${mid}</div>` : '');
+    groups.map((g, gi) => arrow.replace('class="arw"', `class="arw" data-f="arw${gi}"`) + `<div class="side2">${g.map(i => dCards[i]).join('')}</div>`).join('') + (mid ? `<div class="mid">${mid}</div>` : '');
   // room for the most text any step of this fight can show (odds + 夾擊 choices, or one result line per attacker)
   t.style.setProperty('--il', Math.max(2 * na, 2 + (bt.cand ? bt.cand.length : 0), 3));
-  placeFight(t);
+  if (placeFight(t) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // 夾擊 changed who fights: the panels already there glide to their new places, a new one fades in
+    for (const e of t.querySelectorAll('[data-f]')) {
+      const a = before[e.dataset.f], b = e.getBoundingClientRect();
+      if (a) e.animate([{ transform: `translate(${a.left - b.left}px,${a.top - b.top}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.3,.7,.3,1)' });
+      else e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, delay: 120, easing: 'ease-out', fill: 'backwards' });
+    }
+  }
+  placeFateCards(t);
   if (result) playFate(); else stopFate();
   t.classList.toggle('fx', !!fateRun);
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
