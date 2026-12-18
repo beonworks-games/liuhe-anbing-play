@@ -2247,6 +2247,8 @@ function drawHud() {
   }
   for (const b of h.querySelectorAll('.hrec')) b.onclick = () => { if (!glowing()) $('rec').click(); };
   for (const b of h.querySelectorAll('.res button')) b.onclick = () => { if (glowing()) return; placing = placing === b.dataset.t ? false : b.dataset.t; draw(); };
+  // 結束回合：要在 HUD 畫好之後才綁（2026-12-17 起誤放在 drawSquad 裡，綁到的是舊按鈕，按了沒反應）
+  const e = $('hend'); if (e) e.onclick = () => { if (glowing()) return; placing = false; group = []; pend = null; passAction(true); startTurn(); sync(); };
 }
 // 組隊＋後備 (第二部測試)
 const squadOn = () => CFG.squad && GAME === 'zhan' && !!state && !!state.reserve;
@@ -2278,7 +2280,6 @@ function drawSquad() {
     if (sq[k][i] < 0 || sq.field[i] + sq.res[i] > SQUAD_MAX[i] || squadCost(sq) > SQUAD_CAP || squadField(sq) > CFG.army) sq[k][i] = old;
     drawSquad();
   };
-  const e = $('hend'); if (e) e.onclick = () => { if (glowing()) return; placing = false; group = []; pend = null; passAction(true); startTurn(); sync(); };
 }
 // 斬將: the ways to win, listed under the HUD, each with a bar showing who is ahead on it right now
 const SIDECOL = ['var(--blue)', 'var(--red)']; // a 3rd or 4th side adds its colour here; the bar stays the same size
@@ -2656,6 +2657,327 @@ applyGame('zhan');
 reset();
 if (PUB) $('onnote').textContent = '把房間碼傳給朋友，對方打開這個網頁輸入房間碼就能加入（不用登入）。第三個人加入就是旁觀。';
 loadDice();
+
+// ==== 開局拖放佈兵選角（2026-12-18 試做，同日併入正式 0.10） ====
+// 斬將每局開始前先佈兵：右邊是不分勢力的角色牌庫（主公／武將／士兵），把卡拖到棋盤上發光的己方佈兵格，或拖到「後援增兵」做後備。
+// 規則沿用「組隊＋後備」：每方 50 cost（在場＋後備）、在場最多 CFG.army 隻、主公一定要在場而且只能放在「主位」。
+// 每方各有一盤自己的棋子（STOCK：每種有幾隻；有名字的角色預設各 1 隻，士兵不限），用完那張卡才變半透明。
+// 牌庫裡的棋子是中立的淺灰色，放上棋盤才變成己方顏色。滑鼠停在棋子上半秒（牌庫或棋盤）會浮出它的六面骰和命運卡。
+// 點一下已放好的棋子＝右轉；把棋子拖回牌庫＝收回。對電腦時電腦自動佈兵（從剩下的角色挑）。綫上對戰先不用佈兵（照舊用組隊表）。
+const DECK = [
+  ['主公', ['bei', 'cao']],
+  ['武將', ['guan', 'dun', 'zhao', 'liao']],
+  ['士兵', ['zu', 'qi']],
+];
+TYPES.zu.name = '步'; // 負責人要求棋子上的「卒」改寫「步」（數值不變，走 1 格）
+const STOCK = { bei: 1, cao: 1, guan: 1, dun: 1, zhao: 1, liao: 1, zu: Infinity, qi: Infinity }; // 每方手上每種棋子的數量（實體遊戲可多買幾隻）
+const UNIQUE = t => STOCK[t] !== Infinity;
+// 負責人指定的 7 格起始位（大地圖，藍方；紅方取相反數），(2,2) 是主位
+const ZONE7 = [[4, 0], [3, 1], [2, 1], [1, 2], [2, 2], [1, 3], [0, 4]];
+let dp = null; // 佈兵中：{ side, order, done:[bool,bool], pieces, reserve:[[],[]] }
+const deploying = () => !!dp && state && state.deploy;
+const dpField = side => dp.pieces.filter(p => p.side === side);
+const dpCost = side => dpField(side).reduce((t, p) => t + COST[p.type], 0) + dp.reserve[side].reduce((t, k) => t + COST[k], 0);
+const dpUsed = (side, t) => dpField(side).filter(p => p.type === t).length + dp.reserve[side].filter(k => k === t).length;
+const dpTaken = (side, t) => dpUsed(side, t) >= STOCK[t];
+const dpLord = side => dpField(side).some(p => TYPES[p.type].rank === 'lord');
+const zone = side => bigMap() ? ZONE7.map(([q, r]) => side ? [-q, -r] : [q, r]) : SPAWN[side];
+const inZone = (side, q, r) => zone(side).some(c => c[0] === q && c[1] === r);
+const lordSlot = side => bigMap() ? (side ? [-2, -2] : [2, 2]) : (side ? [0, -3] : [0, 3]);
+const isSlot = (side, q, r) => { const [a, b] = lordSlot(side); return a === q && b === r; };
+// 這張卡現在能不能再放一隻（to = 'field' 或 'res'）；回傳不能的原因
+function dpWhy(side, t, to, from = 'deck') {
+  const T = TYPES[t], onF = from === 'board', mine = from !== 'deck';
+  if (dpTaken(side, t) && !mine) return '已選完';
+  if (to === 'res' && T.rank === 'lord') return '主公一定要在場';
+  if (T.rank === 'lord' && to === 'field' && dpLord(side) && !onF) return '只能有一位主公';
+  if (to === 'field' && dpField(side).length - (onF ? 1 : 0) >= CFG.army) return `在場最多 ${CFG.army} 隻`;
+  if (dpCost(side) + (mine ? 0 : COST[t]) > SQUAD_CAP) return `超過 ${SQUAD_CAP} cost`;
+  return '';
+}
+// ---- 開局：每次重新開局都先進入佈兵 ----
+const baseReset = reset;
+reset = function () {
+  if (GAME !== 'zhan' || mode === 3) { dp = null; return baseReset(); }
+  clearTimeout(timer);
+  CFG.squad = true;
+  dp = { side: 0, done: [false, false], pieces: [], reserve: [[], []] };
+  state = { ...newGame(), pieces: [], reserve: [[], []], deploy: true, turn: 0 };
+  log = []; fx = null; shownRest.clear(); tglowTurn = state.ply; tglow = null; // no turn banner while deploying
+  group = []; pend = null; before = null; moved = []; bt = null; placing = false; phase = 'deploy';
+  dpNext();
+};
+// 輪到下一個還沒佈兵的一方：電腦就自動佈，真人就等拖放
+function dpNext() {
+  const side = [0, 1].find(s => !dp.done[s]);
+  if (side === undefined) return dpStart();
+  dp.side = side; state.turn = side;
+  if (!human(side)) { dpAuto(side); dp.done[side] = true; return dpNext(); }
+  draw();
+}
+function dpAuto(side) {
+  dp.pieces = dp.pieces.filter(p => p.side !== side); dp.reserve[side] = [];
+  const free = DECK.flatMap(r => r[1]).filter(t => UNIQUE(t));
+  const pick = rank => free.filter(t => TYPES[t].rank === rank).sort((a, b) => COST[b] - COST[a] || Math.random() - .5);
+  const other = dpField(1 - side).find(p => TYPES[p.type].rank === 'lord'); // 對手用過的主公就換另一位，比較像兩軍對陣
+  const lords = pick('lord').sort((a, b) => (other && a === other.type) - (other && b === other.type)), gens = pick('general').slice(0, 2);
+  const list = [lords[0] || 'zu', ...gens];
+  while (list.length < 5) list.push('qi');
+  while (list.length < CFG.army) list.push('zu');
+  let cost = 0;
+  const cells = [lordSlot(side), ...zone(side)];
+  for (const t of list) {
+    if (cost + COST[t] > SQUAD_CAP) continue;
+    const c = cells.find(([q, r]) => inZone(side, q, r) && !dp.pieces.some(p => p.q === q && p.r === r) && (TYPES[t].rank === 'lord') === isSlot(side, q, r));
+    if (!c) break;
+    dpPut(side, t, c[0], c[1]); cost += COST[t];
+  }
+  while (cost + COST.zu <= SQUAD_CAP) { dp.reserve[side].push('zu'); cost += COST.zu; }
+}
+function dpPut(side, t, q, r, f) {
+  dp.pieces.push({ id: 0, side, type: t, q, r, f: f === undefined ? zFace(side) : f, rest: false, lordOf: TYPES[t].rank === 'lord' ? side : null });
+  dpSync();
+}
+// state.pieces follows the draft so the board draws them as usual
+function dpSync() { state.pieces = dp.pieces.map((p, i) => ({ ...p, id: i })); }
+function dpStart() {
+  const pieces = dp.pieces.map((p, i) => ({ ...p, id: i }));
+  state = { ...newGame(), pieces, nextId: pieces.length, reserve: dp.reserve.map(a => a.slice()) };
+  const say = side => `${NAMES[side]}方佈兵：` + pieces.filter(p => p.side === side).map(p => TYPES[p.type].name).join('、') + (dp.reserve[side].length ? `；後援 ${dp.reserve[side].map(unitName).join('、')}` : '');
+  log = [say(0), say(1)];
+  dp = null; tglowTurn = undefined; $('deckbox').hidden = true; $('resbox').hidden = true;
+  startTurn();
+}
+
+// ---- 畫面：牌庫、後援增兵框、發光的佈兵格 ----
+const deckBox = document.createElement('div');
+deckBox.className = 'box'; deckBox.id = 'deckbox';
+document.querySelector('.side').insertBefore(deckBox, document.querySelector('.side').children[1]);
+const resBox = document.createElement('div');
+resBox.id = 'resbox';
+document.querySelector('.board').appendChild(resBox);
+const css = document.createElement('style');
+css.textContent = `
+#deckbox h4{margin:0 0 6px;font-size:16px;display:flex;gap:18px;flex-wrap:wrap;align-items:baseline}
+#deckbox h4 .bad{color:var(--red)}
+#deckbox .grp{display:flex;gap:6px;align-items:flex-start;border-top:1px dashed var(--line);padding:6px 0 2px}
+#deckbox .grp>b{flex:0 0 2.2em;color:var(--blue);font-size:13px;padding-top:30px}
+#deckbox .cards{display:flex;flex-wrap:wrap;gap:4px 6px}
+.dcard{width:82px;text-align:center;font-size:12px;line-height:1.3;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.dcard svg{width:82px;height:72px;pointer-events:none}
+.dcard.off{opacity:.35;cursor:not-allowed}
+.dcard .why{color:var(--red);font-size:11px;min-height:14px}
+#deckbox .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#deckbox .msg{font-size:13px;color:var(--mut);margin-top:4px}
+#resbox{margin:8px 0 0 auto;width:min(100%,340px);border:2px dashed var(--line);border-radius:8px;background:var(--panel);padding:4px 8px 8px;min-height:70px}
+#resbox[hidden]{display:none}
+#resbox.hot{border-color:var(--blue);background:rgba(47,127,196,.08)}
+#resbox .t{font-weight:700;text-align:center;font-size:14px}
+#resbox .chips{display:flex;flex-wrap:wrap;gap:4px}
+#resbox .chip{padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;cursor:grab;touch-action:none;user-select:none;background:var(--bg)}
+#dghost{position:fixed;z-index:60;pointer-events:none;width:82px;height:72px;transform:translate(-50%,-50%) scale(1.1);filter:drop-shadow(0 6px 10px rgba(0,0,0,.4))}
+`;
+document.head.appendChild(css);
+// one piece drawn the same way as on the board, for a deck card or the drag ghost
+function pieceSvg(t, side, grey) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '-52 -46 104 92');
+  drawPiece(s, { q: 0, r: 0, f: 0, side, type: t, lordOf: TYPES[t].rank === 'lord' ? side : null }, { shown: { pieces: [], forms: [] } });
+  s.querySelector('polygon').setAttribute('fill', '#fff'); // the card is not standing on any terrain
+  // 牌庫的棋子是中立的：淺灰色，放上棋盤才變成己方顏色
+  if (grey) for (const e of s.querySelectorAll('[fill="var(--blue)"],[fill="var(--red)"]')) e.setAttribute('fill', '#a9a9a9');
+  if (grey) for (const e of s.querySelectorAll('[stroke="var(--blue)"],[stroke="var(--red)"]')) e.setAttribute('stroke', '#a9a9a9');
+  return s;
+}
+function drawDeck() {
+  const side = dp.side, n = dpField(side).length, c = dpCost(side), lordOk = dpLord(side);
+  deckBox.innerHTML = `<h4><span style="color:${SIDECOL[side]}">${NAMES[side]}方佈兵出陣</span><span>[ <span class="${lordOk ? '' : 'bad'}">主${lordOk ? '✓' : '✗'}</span> | ${n}/${CFG.army} ]</span><span>Cost [ <span class="${c > SQUAD_CAP ? 'bad' : ''}">${c}</span>/${SQUAD_CAP} ]</span></h4>` +
+    DECK.map(([g, ts]) => `<div class="grp"><b>${g}</b><div class="cards">` + ts.map(t => {
+      const left = STOCK[t] - dpUsed(side, t), why = left <= 0 ? '已選' : dpWhy(side, t, 'res') && dpWhy(side, t, 'field');
+      return `<div class="dcard${why ? ' off' : ''}" data-t="${t}"><div class="pv"></div>COST ${COST[t]}${UNIQUE(t) ? (STOCK[t] > 1 ? ` · 剩 ${left}` : '') : ' · 不限'}<div class="why">${why || ''}</div></div>`;
+    }).join('') + '</div></div>').join('') +
+    `<div class="btns"><button class="go" id="dgo" ${lordOk ? '' : 'disabled'}>出陣！</button><button id="dauto">自動佈兵</button><button id="dclear">清空</button></div>` +
+    `<div class="msg">點卡或把卡拖到棋盤上發光的佈兵格（主公只能放「主位」，其他棋不能放主位），或拖到棋盤下的「後援增兵」。點一下已放的棋子＝右轉；拖回這裡＝收回。滑鼠停在棋子上會顯示骰面和命運卡。</div>`;
+  for (const d of deckBox.querySelectorAll('.dcard')) {
+    d.querySelector('.pv').appendChild(pieceSvg(d.dataset.t, side, true));
+    d.addEventListener('pointerdown', e => { if (!d.classList.contains('off')) dragStart(e, { t: d.dataset.t, from: 'deck' }); });
+  }
+  $('dgo').onclick = () => { dp.done[side] = true; dpNext(); };
+  $('dauto').onclick = () => { dpAuto(side); draw(); };
+  $('dclear').onclick = () => { dp.pieces = dp.pieces.filter(p => p.side !== side); dp.reserve[side] = []; dpSync(); draw(); };
+  resBox.innerHTML = '<div class="t">後援增兵</div><div class="chips">' + (dp.reserve[side].map((t, i) => `<span class="chip" data-i="${i}">${unitName(t)}（${COST[t]}）</span>`).join('') || '<span class="mut">拖卡到這裡＝後備（開戰後花該棋 cost 的士氣上場）</span>') + '</div>';
+  for (const ch of resBox.querySelectorAll('.chip')) ch.addEventListener('pointerdown', e => dragStart(e, { t: dp.reserve[side][+ch.dataset.i], from: 'res', i: +ch.dataset.i }));
+}
+const baseDraw = draw;
+draw = function () {
+  baseDraw();
+  const on = deploying();
+  deckBox.hidden = resBox.hidden = !on;
+  const sq = $('squad'); if (sq) sq.closest('.box').hidden = GAME === 'zhan' && mode !== 3;
+  if (!on) return;
+  $('hud').hidden = true; $('wins').hidden = true; $('status').hidden = false;
+  $('status').textContent = `佈兵中 · ${NAMES[dp.side]}方`;
+  $('hint').textContent = dpLord(dp.side) ? '佈好了按「出陣！」。' : '先放一位主公（一定要在場）。';
+  for (const id of ['act', 'after', 'passrow']) $(id).style.display = 'none';
+  const svg = $('svg'), reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // 佈兵格：半透明藍（紅）色、白色光暈，呼吸閃爍
+  const col = dp.side ? '255,90,90' : '80,160,255';
+  const layer = el('g', { 'pointer-events': 'none' }, svg);
+  svg.insertBefore(layer, svg.querySelector('g')); // under the pieces
+  for (const [q, r] of zone(dp.side)) {
+    const [x, y] = xy(q, r);
+    const g = el('g', { transform: `translate(${x},${y})` }, layer);
+    el('polygon', { points: hexPts(S - 2), fill: `rgba(${col},.42)`, stroke: '#fff', 'stroke-width': 3, style: `filter:drop-shadow(0 0 6px rgba(${col},1))` }, g);
+    if (!reduce) el('animate', { attributeName: 'opacity', values: '1;.45;1', dur: '2.2s', repeatCount: 'indefinite' }, g);
+  }
+  const [lq, lr] = lordSlot(dp.side);
+  if (!dpLord(dp.side) && !dp.pieces.some(p => p.q === lq && p.r === lr)) {
+    const [x, y] = xy(lq, lr);
+    el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 46, 'font-weight': 700, fill: '#fff', opacity: .9, 'pointer-events': 'none' }, layer).textContent = '主';
+  }
+  drawDeck();
+};
+// 佈兵時棋盤上的點擊：點自己的棋＝右轉
+const baseClick = clickCell;
+clickCell = function (q, r) {
+  if (!deploying()) return baseClick(q, r);
+};
+const baseCancel = cancelAll;
+cancelAll = function () { if (!deploying()) baseCancel(); };
+
+// ---- 拖放（滑鼠和觸控都用 pointer 事件） ----
+let drag = null;
+function cellAt(cx, cy) {
+  const svg = $('svg'), b = svg.getBoundingClientRect();
+  if (cx < b.left || cx > b.right || cy < b.top || cy > b.bottom) return null;
+  const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  const fq = p.x / (1.5 * S), fr = p.y / H - fq / 2, fs = -fq - fr;
+  let q = Math.round(fq), r = Math.round(fr), s = Math.round(fs);
+  const dq = Math.abs(q - fq), dr = Math.abs(r - fr), ds = Math.abs(s - fs);
+  if (dq > dr && dq > ds) q = -r - s; else if (dr > ds) r = -q - s;
+  return onBoard(q, r) ? [q, r] : null;
+}
+const overRes = (x, y) => { const b = resBox.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
+const overDeck = (x, y) => { const b = deckBox.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
+function dragStart(e, src) {
+  if (!deploying() || e.button > 0) return;
+  e.preventDefault();
+  drag = { ...src, x0: e.clientX, y0: e.clientY, moved: false, ghost: null };
+}
+// 拖棋盤上已放好的棋
+$('svg').addEventListener('pointerdown', e => {
+  if (!deploying()) return;
+  const c = cellAt(e.clientX, e.clientY); if (!c) return;
+  const p = dp.pieces.find(o => o.q === c[0] && o.r === c[1] && o.side === dp.side);
+  if (p) dragStart(e, { t: p.type, from: 'board', p });
+});
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = pieceSvg(drag.t, dp.side, drag.from === 'deck'); drag.ghost.id = 'dghost';
+    document.body.appendChild(drag.ghost);
+  }
+  drag.ghost.style.left = e.clientX + 'px'; drag.ghost.style.top = e.clientY + 'px';
+  resBox.classList.toggle('hot', overRes(e.clientX, e.clientY));
+});
+addEventListener('pointerup', e => {
+  if (!drag) return;
+  const d = drag; drag = null; resBox.classList.remove('hot');
+  if (d.ghost) d.ghost.remove();
+  if (!deploying()) return;
+  const side = dp.side;
+  if (!d.moved) { // a tap: turn a placed piece to the right
+    if (d.from === 'board') { d.p.f = (d.p.f + 1) % 6; dpSync(); draw(); }
+    if (d.from === 'deck') { // a tap on a card: put it on a free cell (the lord on its 主 cell when free)
+      const err = dpWhy(side, d.t, 'field');
+      const lord = TYPES[d.t].rank === 'lord';
+      const free = zone(side).filter(([q, r]) => !dp.pieces.some(o => o.q === q && o.r === r) && lord === isSlot(side, q, r));
+      if (!err && free.length) dpPut(side, d.t, free[0][0], free[0][1]);
+      draw();
+    }
+    return;
+  }
+  const take = () => { // lift the dragged piece out of where it came from
+    if (d.from === 'board') dp.pieces.splice(dp.pieces.indexOf(d.p), 1);
+    if (d.from === 'res') dp.reserve[side].splice(d.i, 1);
+  };
+  const c = cellAt(e.clientX, e.clientY);
+  let err = '';
+  const lord = TYPES[d.t].rank === 'lord';
+  if (lord && c && d.from === 'deck') { const [q, r] = lordSlot(side); c[0] = q; c[1] = r; } // 主公放到棋盤任何地方都吸到主位
+  if (lord && c && d.from === 'board') { draw(); return; } // 主公在主位上鎖定，拖回牌庫才能收回
+  if (c && inZone(side, c[0], c[1]) && !lord && isSlot(side, c[0], c[1])) err = '主位只能放主公';
+  else if (c && inZone(side, c[0], c[1])) {
+    const there = dp.pieces.find(o => o.q === c[0] && o.r === c[1]);
+    if (there && there !== d.p) {
+      if (d.from === 'board' && TYPES[there.type].rank !== 'lord') { there.q = d.p.q; there.r = d.p.r; d.p.q = c[0]; d.p.r = c[1]; } // swap two of your pieces
+      else err = '這格已有棋子';
+    } else if (d.from === 'board') { d.p.q = c[0]; d.p.r = c[1]; }
+    else if (!(err = dpWhy(side, d.t, 'field', d.from))) { take(); dpPut(side, d.t, c[0], c[1]); }
+  } else if (overRes(e.clientX, e.clientY)) {
+    if (d.from !== 'res' && !(err = dpWhy(side, d.t, 'res', d.from))) { take(); dp.reserve[side].push(d.t); }
+  } else if (d.from !== 'deck' && (overDeck(e.clientX, e.clientY) || !c)) take(); // dropped back on the deck (or off the board): put it back
+  else if (c) err = '只能放在發光的佈兵格';
+  dpSync(); draw();
+  if (err) { $('hint').textContent = err; $('hint').style.color = 'var(--red)'; setTimeout(() => { $('hint').style.color = ''; }, 1500); }
+});
+addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; resBox.classList.remove('hot'); });
+
+// ---- 滑鼠停在棋子上半秒：旁邊淡入這隻棋的六面骰和命運卡（牌庫的卡、棋盤上的棋都可以） ----
+const tip = document.createElement('div'); tip.id = 'ptip'; document.body.appendChild(tip);
+css.textContent += `
+#ptip{position:fixed;z-index:55;pointer-events:none;opacity:0;transition:opacity .25s;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.3);padding:8px 10px;width:max-content;max-width:min(380px,92vw)}
+#ptip.on{opacity:1}
+#ptip h5{margin:0 0 4px;font-size:15px}
+#ptip h5 small{font-weight:400;color:var(--mut);margin-left:6px;font-size:12px}
+#ptip .faces{display:grid;grid-template-columns:repeat(6,46px);gap:4px;margin-bottom:6px}
+#ptip .faces div{height:40px;border:2px solid #333;border-radius:6px;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;text-align:center;line-height:1.1}
+#ptip .faces div.nm{background:#fff4d0;border-color:#e8a317}
+#ptip .fcs{display:flex;gap:6px}
+#ptip .fc{width:112px;aspect-ratio:auto;min-height:0;color:#fff;border-radius:3px;padding:5px 6px;box-sizing:border-box;container-type:inline-size;display:flex;flex-direction:column}
+#ptip .fc .fi{display:none}
+#ptip .mut{font-size:12px;margin-top:4px}
+`;
+let tipT = null, tipKey = '';
+function tipHide() { clearTimeout(tipT); tipT = null; tipKey = ''; tip.classList.remove('on'); }
+function tipShow(t, side, rect, grey) {
+  const T = TYPES[t];
+  tip.innerHTML = `<h5>${esc(longName(T))}<small>${({ lord: '主公', general: '武將', soldier: '士兵' })[T.rank]} · 走 ${T.speed} 格 · COST ${COST[t]}${t === 'qi' ? ' · 不能組陣' : ''}</small></h5>` +
+    '<div class="faces">' + T.die.map(f => `<div class="${f.t === 'name' ? 'nm' : ''}">${esc(f.label)}</div>`).join('') + '</div>' +
+    (T.fate.length ? '<div class="fcs">' + T.fate.map((_, k) => fateCard({ type: t, side }, k, k)).join('') + '</div><div class="mut">擲到名字（黃框）＝翻一張命運卡</div>' : '<div class="mut">士兵沒有命運卡</div>');
+  if (grey) for (const e of tip.querySelectorAll('.fc')) e.style.background = '#8a8a8a';
+  // 放在棋子右邊；右邊放不下就放左邊，上下不超出畫面
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = rect.right + 10; if (x + w > innerWidth - 8) x = Math.max(8, rect.left - w - 10);
+  const y = Math.min(Math.max(8, rect.top + rect.height / 2 - h / 2), innerHeight - h - 8);
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  tip.classList.add('on');
+}
+function tipWant(key, t, side, rect, grey) {
+  if (key === tipKey) return;
+  tipHide(); tipKey = key;
+  tipT = setTimeout(() => tipShow(t, side, rect, grey), 500);
+}
+deckBox.addEventListener('pointerover', e => {
+  const d = e.target.closest('.dcard'); if (!d || drag || e.pointerType === 'touch') return;
+  tipWant('d' + d.dataset.t, d.dataset.t, dp ? dp.side : 0, d.getBoundingClientRect(), true);
+});
+deckBox.addEventListener('pointerleave', tipHide);
+$('svg').addEventListener('pointermove', e => {
+  if (drag || e.pointerType === 'touch' || bt) return tipHide();
+  const c = cellAt(e.clientX, e.clientY), p = c && at(state, c[0], c[1]);
+  if (!p) return tipHide();
+  const svg = $('svg'), m = svg.getScreenCTM(), [x, y] = xy(p.q, p.r), k = m.a;
+  const cx = m.e + x * k, cy = m.f + y * k, rr = S * k;
+  tipWant('b' + p.id + p.type + p.q + ',' + p.r, p.type, p.side, { left: cx - rr, right: cx + rr, top: cy - rr, height: 2 * rr }, false);
+});
+$('svg').addEventListener('pointerleave', tipHide);
+addEventListener('pointerdown', tipHide, true);
+
+reset();
 </script>
 </body>
 </html>
