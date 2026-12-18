@@ -2138,7 +2138,11 @@ function drawFight() {
     groups.map((g, gi) => arrow.replace('class="arw"', `class="arw" data-f="arw${gi}"`) + `<div class="side2">${g.map(i => dCards[i]).join('')}</div>`).join('') + (mid ? `<div class="mid">${mid}</div>` : '');
   // room for the most text any step of this fight can show (odds + 夾擊 choices, or one result line per attacker)
   t.style.setProperty('--il', Math.max(2 * na, 2 + (bt.cand ? bt.cand.length : 0), 3));
-  if (placeFight(t) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const opening = !fightLock;
+  const moved = placeFight(t);
+  // a fight that has just opened: the panels fade in where they will stay
+  if (opening && fightLock && !matchMedia('(prefers-reduced-motion: reduce)').matches) t.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'ease-out' });
+  if (moved && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     // 夾擊 changed who fights: the panels already there glide to their new places, a new one fades in
     for (const e of t.querySelectorAll('[data-f]')) {
       const a = before[e.dataset.f], b = e.getBoundingClientRect();
