@@ -53,6 +53,8 @@ button.on,button.go{background:var(--ink);color:var(--bg)}
 #hud .inf button:disabled{opacity:.55}
 #hud .end{align-self:flex-start;margin-left:44px;background:#fff;color:#111;border:1px solid #555;border-radius:2px;font-size:14px;padding:1px 8px}
 #hud .end.must{background:#1c1c1c;color:#fff;border-color:#1c1c1c}
+#hud .end.stuck{animation:endp 1.4s ease-in-out infinite}@keyframes endp{50%{box-shadow:0 0 0 5px rgba(232,163,23,.75)}}
+#hud .stk{font-size:12px;line-height:1.35;color:var(--mut);margin-top:4px;max-width:230px}
 #hud .gap{height:24px}
 #wins{margin:-2px 0 8px;font-size:15px;line-height:1.7;text-align:left}
 #wins[hidden]{display:none}
@@ -1852,7 +1854,7 @@ function draw() {
   }
   drawRest(svg);
   $('skip').textContent = state.acts > 1 ? `不攻擊，繼續下一次行動（還剩 ${state.acts - 1} 次）` : '不攻擊，結束回合';
-  $('hint').textContent = w !== null || ai ? '' : placing ? `點亮色格放置新的${typeof placing === 'string' ? unitName(placing) : '卒'}。` : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : '點一隻己方棋子，或結束回合。';
+  $('hint').textContent = w !== null || ai ? '' : placing ? `點亮色格放置新的${typeof placing === 'string' ? unitName(placing) : '卒'}。` : phase === 'attack' ? (tg.length ? UX2 ? '點有「戰」字的敵人出手（會同時攻擊所有相鄰敵人）；點自己有「不戰」字的棋子＝只移動不戰鬥。右鍵＝退回這次移動。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : '點黃框敵人（或自己剛動過的棋）出手：會同時攻擊所有相鄰敵人，先看勝算再決定擲不擲。' + (state.acts > 1 ? '不想攻擊：按「不攻擊」或直接點另一隻己方棋子。' : '') : (state.acts > 1 ? '沒有相鄰敵人。按「不攻擊」或直接點另一隻己方棋子，繼續下一次行動。' : moved.length ? '沒有相鄰敵人。' : '這回合的行動已用完。看清局勢後，按「結束回合」。')) : phase !== 'move' ? '' : pend ? (UX2 ? (group.length > 1 ? '陣保持原本面向：雙擊目的格確定移動。右鍵取消。' : '單擊箭頭選面向，雙擊箭頭確定移動。右鍵取消。') : group.length > 1 ? '陣保持原本面向，按棋子旁的「移動到此」。' : '選面向，再按棋子旁的「移動到此」。') : group.length ? (cells.length ? (group.length > 1 ? '點亮色格整隊平移（陣不能轉向）。' : '點亮色格（點原位＝只轉向）。點相鄰同向的同伴可組陣。') : '這個組合不能移動。') : (state.pieces.some(p => p.side === state.turn && !busy(p)) || canRecruit(state) ? '點一隻己方棋子，或結束回合。' : '沒有棋子能再行動了（出手攻擊過的棋要休息一回合，增兵只能在回合開始時），請按「結束回合」。');
   const wait = i => state.dead && state.dead[i].length ? `（等重生：${state.dead[i].map(d => TYPES[d.type].name).join('、')}）` : '';
   $('morale').innerHTML = [0, 1].map(i => `<span style="color:var(--${i ? 'red' : 'blue'});margin-right:14px">${NAMES[i]}士氣 <b>${state.morale[i]}</b>${wait(i)}</span>`).join('');
   $('act').style.display = !UX2 && !ai && phase === 'move' && group.length ? 'flex' : 'none';
@@ -2223,6 +2225,8 @@ function drawTurnGlow(svg, shown) {
 function drawHud() {
   const h = $('hud'); h.hidden = false; drawWins(); drawSquad();
   const w = state.winner, ai = locked(), canEnd = w === null && !ai && !bt && (phase === 'move' || phase === 'attack');
+  // nothing left to do but 結束回合 (every own piece has moved or is resting, and 增兵 is only at the start of a turn): say so
+  const stuck = canEnd && phase === 'move' && !placing && !state.pieces.some(p => p.side === state.turn && !busy(p)) && !canRecruit(state);
   const round = w === 'draw' ? '~和局~' : w !== null ? `~${NAMES[w]}方${state.how}勝！~` : `~第${CN(roundOf(state))}回合~`;
   h.innerHTML = NAMES.map((n, i) => {
     const me = w === null ? state.turn === i : w === i, col = i ? 'var(--red)' : 'var(--blue)';
@@ -2233,7 +2237,7 @@ function drawHud() {
       `<div class="hb${me ? '' : ' off'}" style="background:${col}"><div class="big">${n}</div><div class="inf">` +
       `<div>士氣 ${state.morale[i]}${squadOn() ? '' : `<button class="hrec${placing && me ? ' on' : ''}" ${recOk ? '' : 'disabled'} title="用 ${CFG.recruit} 士氣在己方後排補一隻卒">${placing && me ? '取消' : '增兵'}</button>`}</div>` +
       `<div>剩餘行動 ${acts}${who ? `<span style="font-size:12px">${who}</span>` : ''}</div></div></div>` +
-      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 ? ' must' : ''}" id="hend">結束回合</button>` : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
+      (me && canEnd && state.turn === i ? `<button class="end${acts === 0 || stuck ? ' must' : ''}${stuck ? ' stuck' : ''}" id="hend">結束回合</button>` + (stuck ? '<div class="stk">沒有棋子能再行動了（出手攻擊過的棋要休息一回合，增兵只能在回合開始時），請按「結束回合」。</div>' : '') : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
   }).join('');
   if (tglow && performance.now() - tglow.t0 < TG_MS) {
     const box = h.querySelectorAll('.hb')[tglow.side], c = tgCol(tglow.side);
