@@ -24,7 +24,13 @@ button.on,button.go{background:var(--ink);color:var(--bg)}
 #fight .cd{pointer-events:auto;flex:0 1 116px;min-width:0;color:#fff;border-radius:2px;padding:6px 7px 7px;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 #fight .cd h3{margin:0 0 4px;white-space:nowrap;font-size:clamp(11px,1.4vw,15px);font-weight:600;letter-spacing:.05em}
 #fight .cube{background:#fff;display:block;width:100%;aspect-ratio:1.3}
+#fight .cube{transition:filter .45s ease}
 #fight .cube.lost{filter:brightness(.5)}
+#fight.fx .cube,#fight.fx .cube.lost{filter:none;transition:none}
+#hitfx{position:absolute;inset:0;z-index:6;pointer-events:none}
+#hitfx .hit{position:absolute}
+#hitfx .hit[data-win="1"]{z-index:1}
+#hitfx svg{display:block;width:100%;overflow:visible}
 #fight .ft{margin-top:5px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;justify-content:center;font-size:clamp(12px,1.4vw,15px);min-height:22px}
 #fight .ft button{background:#fff;color:#111;border:2px solid #111;border-radius:2px;padding:0 6px;font-size:clamp(11px,1.3vw,14px);font-weight:700}
 #fight .arw{flex:none;width:34px;align-self:center;margin:0 -6px;animation:arwb 1.6s ease-in-out infinite;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
@@ -133,7 +139,7 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
 </div>
 <div class="wrap">
 <h1 id="h1"></h1>
-<div class="board"><div id="hud" hidden></div><div id="wins" hidden></div><svg id="svg" aria-label="棋盤"></svg><div id="fight" hidden></div><div id="fatefx" hidden></div></div>
+<div class="board"><div id="hud" hidden></div><div id="wins" hidden></div><svg id="svg" aria-label="棋盤"></svg><div id="fight" hidden></div><div id="hitfx" aria-hidden="true"></div><div id="fatefx" hidden></div></div>
 <div class="side">
   <style>#ref .face{font:inherit;font-size:13px;width:3.6em;padding:2px 3px;margin:2px 3px 2px 0;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--ink);text-align:center}#ref .face:disabled{opacity:.7}#ref .face.cu{border-color:#e8a317;border-width:2px}#ref .ask{border:2px solid #e8a317;border-radius:8px;padding:6px 8px;margin:6px 0;color:var(--ink)}#table{border-width:2px;border-color:var(--ink)}.dice{display:flex;gap:14px;margin:8px 0}.dice>div{flex:1;text-align:center}.die{margin:auto;width:84px;height:84px;border:3px solid;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;background:#fff;color:#222}.rolling .die{animation:shake .12s infinite alternate}@keyframes shake{from{transform:rotate(-9deg)}to{transform:rotate(9deg)}}.fate{margin-top:6px;border:2px solid #e8a317;border-radius:8px;padding:6px}.fate b{font-size:17px;display:block}</style>
   <div class="row"><button data-m="0" class="on">對電腦：你用蜀（藍・先手）</button><button data-m="1">你用魏（紅）</button><button data-m="2">兩人同機</button><button data-m="3">綫上對戰</button></div>
@@ -215,7 +221,7 @@ TYPES.dun.die = [plus(1), plus(1), plus(2), NAME('惇'), MOR(2), MOR(2)];
 TYPES.bu.die = [plus(1), plus(1), plus(1), plus(2), MOR(1), MOR(1)];
 TYPES.zu.die = [plus(1), plus(1), plus(1), plus(2), MOR(1), MOR(1)];
 // cavalry never forms up, with anyone
-const canForm = p => p.type !== 'qi';
+let canForm = p => p.type !== 'qi'; // let：魏蜀吳試玩版（src/sgk_engine.js）會換成「騎兵、騎將不能組陣」
 // ---- editable dice: the faces can be changed during play from the reference panel ----
 const DEFAULT_DICE = Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, t.die.map(f => ({ ...f }))]));
 // text typed by a player → a die face, or null when it is not one of the known kinds
@@ -664,11 +670,13 @@ function assistCands(s, aid, dids) {
   return s.pieces.filter(p => p.side === A.side && p.id !== aid && !busy(p) && dids.some(d => dist(p, by(s, d)) === 1 && !inForest(s, d))).map(p => p.id);
 }
 // helpers (index > 0) cannot reach a defender standing in a forest
-const adjPair = (s, a, d, ai = 0) => dist(by(s, a), by(s, d)) === 1 && (ai === 0 || !inForest(s, d));
+let adjPair = (s, a, d, ai = 0) => dist(by(s, a), by(s, d)) === 1 && (ai === 0 || !inForest(s, d));
 // aids[0] is the main attacker (adjacent to every defender); each attacker rolls once, each defender rolls once
 function fightMulti(s, aids, dids, ras, kas, rds, kds, converts) {
   const res = aids.map((a, ai) => dids.map((d, di) => adjPair(s, a, d, ai) ? compare(s, a, d, ras[ai], rds[di], kas[ai], kds[di]) : null));
   const aDead = aids.map((a, ai) => res[ai].some(r => r && r.back));
+  // soft (魏蜀吳試玩版, a strategist's strike): it only ever wins the enemy over; a strategist who falls leaves the enemy unharmed
+  res.forEach((row, ai) => { if (aDead[ai]) row.forEach(r => { if (r && r.soft) r.hit = r.persuade = false; }); });
   const n = clone(s), gone = [], as = by(s, aids[0]).side;
   aids.forEach((a, ai) => { const r = res[ai].find(x => x); if (r) n.morale[as] += r.gain[0]; });
   dids.forEach((d, di) => {
@@ -676,7 +684,7 @@ function fightMulti(s, aids, dids, ras, kas, rds, kds, converts) {
     n.morale[D.side] += col.find(r => r).gain[1]; // the defender rolled once, so count its morale once
     if (col.some(r => r && r.hit)) {
       lossTo(n, D, as);
-      const conv = converts[di] && col.some((r, ai) => r && r.hit && r.persuade && !aDead[ai]);
+      const conv = (converts[di] || col.every(r => !r || !r.hit || r.soft)) && col.some((r, ai) => r && r.hit && r.persuade && !aDead[ai]);
       if (conv) { D.side = as; D.rest = true; } else gone.push(d);
     }
   });
@@ -790,7 +798,7 @@ function recruit(s, q, r, type = 'zu') {
 }
 
 // ---- computer opponent ----
-const WORTH = { lord: 150, general: 240, soldier: 100 };
+const WORTH = { lord: 150, general: 240, strategist: 200, soldier: 100 };
 const gdist = (p, c) => hd(p.q - c[0], p.r - c[1]);
 // granaries blue still has to reach: not yet held (task 1) or still holding their grain (task 2)
 const openGran = s => GRAN.map((c, i) => i).filter(i => s.task === 1 ? !s.cap[i] : s.grain[i] === 'home');
@@ -1573,6 +1581,12 @@ function drawPiece(svg, p, opts) {
   el('polygon', { points: '0,-28 -6,-19 6,-19', fill: col }, arrow);
   const n = el('text', { y: 5, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': TYPES[p.type].name.length > 2 ? 13 : TYPES[p.type].name.length > 1 ? 18 : 20, 'font-weight': 800, fill: '#222' }, g);
   n.textContent = T.name;
+  if (T.b === '騎' || T.b === '弓') { // 魏蜀吳試玩版：兵種記號疊在名字右下角
+    el('circle', { cx: 11, cy: 13, r: 7, fill: '#333' }, g);
+    el('text', { x: 11, y: 13, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 9, 'font-weight': 800, fill: '#fff' }, g).textContent = T.b;
+  }
+  if (p.wounded) el('text', { x: -14, y: 13, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 10, 'font-weight': 800, fill: '#c00' }, g).textContent = '傷';
+  if (typeof sgkMarks === 'function') { const mk = sgkMarks(p); if (mk) el('text', { x: 0, y: -14, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 9, 'font-weight': 800, fill: '#7a3cc0' }, g).textContent = mk; }
   if (p.carry !== undefined) { // 奪糧 task 2: this piece carries grain
     el('circle', { cx: 0, cy: 22, r: 10, fill: '#fff4a3', stroke: '#8a6a00', 'stroke-width': 1.5 }, g);
     el('text', { x: 0, y: 22, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12, 'font-weight': 800, fill: '#5a4500' }, g).textContent = '糧';
@@ -1953,7 +1967,7 @@ const dieBox = (who, face, color) => `<div><div style="color:var(--${color})">${
 const nm = id => label(by(state, id));
 const dieOf = (id, r) => esc(TYPES[by(state, id).type].die[r].label);
 // 新流程：戰鬥視窗直接蓋在棋盤上，攻方一張卡、每個守方一張卡（照你的截圖）
-const longName = T => T.name.length === 1 && T.name !== '卒' ? T.name + '兵' : T.name;
+const longName = T => T.full || (T.name.length === 1 && T.name !== '卒' ? T.name + '兵' : T.name);
 function cube(labels, hi, lost) {
   const fs = (t, b) => Math.max(10, b - Math.max(0, String(t).length - 1) * 4);
   const tx = (x, y, t, b, w) => `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${fs(t, b)}" font-weight="${w}" fill="#111">${t}</text>`;
@@ -2029,6 +2043,7 @@ function stopFate() {
   if (fateRun) fateRun.stop = true;
   fateRun = null; fateKey = null; fateDone.clear();
   const o = $('fatefx'); o.hidden = true; o.innerHTML = '';
+  $('hitfx').innerHTML = '';
 }
 function playFate() {
   const key = JSON.stringify([bt.aids, bt.dids, bt.ras, bt.rds, bt.kas, bt.kds]);
@@ -2036,8 +2051,8 @@ function playFate() {
   stopFate(); fateKey = key;
   const list = [...bt.aids.map((id, i) => [id, bt.kas[i], 'a' + i]), ...bt.dids.map((id, i) => [id, bt.kds[i], 'd' + i])].filter(x => x[1] !== null && x[1] !== undefined);
   const reveal = kk => { fateDone.add(kk); const e = $('fight').querySelector(`.fc[data-k="${kk}"]`); if (e) e.classList.remove('hide'); };
-  if (!list.length) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { list.forEach(x => reveal(x[2])); return; }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) { list.forEach(x => reveal(x[2])); list.length = 0; }
   const run = fateRun = { stop: false }, o = $('fatefx');
   const wait = ms => new Promise(r => setTimeout(r, ms));
   (async () => {
@@ -2053,11 +2068,13 @@ function playFate() {
         Array.from({ length: n }, (_, i) => `<div class="fl"><div class="in"><div class="bk" style="width:${cw}px;background:${col}"><b class="${T.name.length > 2 ? 'l3' : ''}">${[...T.name].map(c => `<span>${esc(c)}</span>`).join('')}</b></div>` +
           (i === pos ? fateCard(p, k, kk, false, cw) : '') + `</div></div>`).join('') + `</div>`;
       o.hidden = false;
+      if (window.sfx) sfx('deal', n);
       const fls = [...o.querySelectorAll('.fl')], ins = [...o.querySelectorAll('.in')];
       fls.forEach((f, i) => f.animate([{ opacity: 0, transform: 'translateY(-24px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * 90, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' }));
       await wait(320 + n * 90 + 420);
       if (run.stop) return;
       // the drawn card turns over; the other two fade away
+      if (window.sfx) sfx('flip');
       fls.forEach((f, i) => { if (i !== pos) f.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(10px) scale(.94)' }], { duration: 450, easing: 'ease-in', fill: 'forwards' }); });
       fls[pos].animate([{ transform: 'none' }, { transform: 'translateY(-8px) scale(1.08)' }], { duration: 650, easing: 'ease-out', fill: 'forwards' });
       await ins[pos].animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(180deg)' }], { duration: 650, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).finished;
@@ -2074,10 +2091,119 @@ function playFate() {
       }
       if (run.stop) return;
       reveal(kk);
+      if (window.sfx) sfx('place');
       o.innerHTML = ''; o.hidden = true;
     }
+    await playHits(run, still);
     if (run === fateRun) { fateRun = null; if (bt) $('fight').classList.remove('fx'); }
   })();
+}
+// 攻擊特效：骰子（和命運卡）定了之後，每一下攻擊在對方的卡上留下一筆；全部打完才讓戰敗的卡變暗、顯示結果
+// 步行＝斜斬、弓箭＝墨點爆開、騎兵＝直劈、說服＝對話框；紅色＝打敗對方，淺灰色＝被守住
+const HIT_RED = '#f00500', HIT_GREY = '#a9a9a9';
+const hitArt = (() => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, f = n => n.toFixed(1);
+  const poly = pts => 'M' + pts.map(p => f(p[0]) + ' ' + f(p[1])).join('L') + 'Z';
+  // a brush cut lying along x (0–200): needle-thin at both ends, thickest at `peak`, with a torn edge
+  const cut = (w, peak, rough) => {
+    const h = t => w * Math.pow(t < peak ? t / peak : (1 - t) / (1 - peak), 1.25), up = [], dn = [];
+    for (let i = 0; i <= 40; i++) { const t = i / 40, x = t * 200; up.push([x, -h(t) * (1 - rnd() * rough)]); dn.push([x + rnd() * 3, h(t) * (1 - rnd() * rough)]); }
+    return poly([...up, ...dn.reverse()]);
+  };
+  const sliver = (x, y, l, w) => poly([[x, y], [x + l * .4, y - w], [x + l, y], [x + l * .5, y + w]]);
+  const blast = (() => {
+    const pts = [], n = 19;
+    for (let i = 0; i < n * 2; i++) { const a = (i + rnd() * .7) * Math.PI / n, r = i % 2 ? 36 + rnd() * 16 : 60 + rnd() * 32; pts.push([100 + Math.cos(a) * r, 100 + Math.sin(a) * r]); }
+    let d = poly(pts);
+    for (let i = 0; i < 13; i++) { const a = rnd() * Math.PI * 2, r = 74 + rnd() * 20, s = 2.5 + rnd() * 4; d += poly([0, 1, 2, 3, 4].map(k => [100 + Math.cos(a) * r + Math.cos(k * 1.26) * s * (1 + rnd() * .6), 100 + Math.sin(a) * r + Math.sin(k * 1.26) * s])); }
+    return d;
+  })();
+  // columns of brushed marks, read like upright writing
+  const words = [0, 1, 2, 3, 4].map(c => {
+    const x = 146 - c * 23, top = [44, 36, 40, 36, 46][c], end = [92, 112, 104, 114, 94][c]; let d = '';
+    for (let y = top; y < end; y += 13) { const k = rnd(); d += `M${f(x - 6)} ${f(y + rnd() * 3)}l${f(10 + rnd() * 3)} ${f(-2 + rnd() * 3)}` + (k < .65 ? `M${f(x + rnd() * 4 - 2)} ${f(y - 3)}l${f(rnd() * 3 - 2)} 10` : `M${f(x - 4)} ${f(y + 7)}l7 1`); }
+    return d;
+  });
+  const foot = cut(17, .38, .3), foot2 = sliver(30, -19, 62, 1.8) + sliver(96, 17, 58, 1.6);
+  const horse = cut(13, .66, .4), horse2 = sliver(84, -16, 74, 2.2) + sliver(112, 15, 56, 1.8);
+  const ink = (d, c, w) => `<path d="${d}" fill="${c}" stroke="#fff" stroke-width="${w}" stroke-linejoin="round" paint-order="stroke"/>`;
+  const dry = d => `<path d="${d}" fill="#fff" opacity=".75"/>`;
+  return {
+    foot: c => `<svg viewBox="0 -30 200 60">${ink(foot2, c, 4)}${ink(foot, c, 8)}${dry(sliver(44, -4, 60, .9) + sliver(80, 4, 70, .8))}</svg>`,
+    horse: c => `<svg viewBox="0 -30 200 60">${ink(horse2, c, 4)}${ink(horse, c, 7)}${dry(sliver(66, -2, 84, .8) + sliver(100, 3, 60, .7))}</svg>`,
+    bow: c => `<svg viewBox="0 0 200 200">${ink(blast, c, 9)}</svg>`,
+    say: c => { const b = 'M100 14C152 14 188 40 188 74C188 98 172 117 148 126L160 146L124 133C116 134 108 135 100 135C48 135 12 109 12 74C12 40 48 14 100 14Z';
+      return `<svg viewBox="0 0 200 156"><path d="${b}" fill="none" stroke="#fff" stroke-width="17" stroke-linejoin="round"/><path d="${b}" fill="rgba(255,255,255,.3)" stroke="${c}" stroke-width="8" stroke-linejoin="round"/>` +
+        words.map(d => `<g class="wd" fill="none" stroke-linecap="round"><path d="${d}" stroke="#fff" stroke-width="10"/><path d="${d}" stroke="${c}" stroke-width="4.5"/></g>`).join('') + `</svg>`; },
+  };
+})();
+// where each kind lands on a card (x, y and width in card widths; y of the horse's cut follows the card's height) and its angle
+const HIT_AT = { foot: [.5, .62, 1.3, -45], horse: [.55, 0, 0, 84], bow: [.5, .72, .95, 0], say: [.5, 1.12, .98, 0] };
+// later strikes on the same card land a little beside the earlier ones, so every one can be seen
+const HIT_OFF = [[0, 0, 0], [-.1, .16, 16], [.12, -.1, -14], [-.14, -.12, 30], [.14, .2, -28], [0, .28, 8]];
+const hitArm = p => { const b = TYPES[p.type].b; return b === '弓' ? 'bow' : b === '騎' || p.type === 'qi' ? 'horse' : 'foot'; };
+// 說服：軍師出手、擲到「說」或命運卡當作「說」。說服不成但數字打贏了（對方是陣亡，不是歸降），就用兵器的特效
+function hitKind(A, ai, r) {
+  const T = TYPES[A.type], k = bt.kas[ai], tries = T.rank === 'strategist' || T.die[bt.ras[ai]].t === 'say' || (k !== null && !!T.fate[k].say);
+  return tries && (r.persuade || !r.hit) ? 'say' : r.canA ? hitArm(A) : null;
+}
+// the overlay sits outside #fight, so a redraw in the middle (online sync) does not restart it; it only follows the cards
+function placeHits() {
+  const br = $('hitfx').getBoundingClientRect();
+  for (const e of $('hitfx').children) {
+    const c = $('fight').querySelector(`.cd[data-f="${e.dataset.c}"]`); if (!c) continue;
+    const r = c.getBoundingClientRect(), [x, y, w, a] = HIT_AT[e.dataset.kind], [ox, oy, oa] = HIT_OFF[e.dataset.n % HIT_OFF.length], horse = e.dataset.kind === 'horse';
+    e.style.left = r.left - br.left + (x + ox) * r.width + 'px';
+    e.style.top = r.top - br.top + (horse ? r.height * .5 : y * r.width) + oy * r.width + 'px';
+    e.style.width = (horse ? r.height * .92 : w * r.width) + 'px';
+    e.style.transform = `translate(-50%,-50%) rotate(${a + (e.dataset.kind === 'say' ? oa / 4 : horse ? oa / 2 : oa)}deg)`;
+  }
+}
+async function playHits(run, still) {
+  const list = []; // one entry per blow: who is struck, how, whether it fells them, when
+  const R = bt.res, pairs = [];
+  bt.aids.forEach((a, ai) => bt.dids.forEach((d, di) => { if (R[ai][di]) pairs.push([a, d, ai, di, R[ai][di]]); }));
+  const gap = Math.min(320, 1600 / Math.max(1, pairs.length));
+  pairs.forEach(([a, d, ai, di, r], i) => {
+    const kind = hitKind(by(state, a), ai, r);
+    if (kind) list.push({ on: d, kind, win: r.hit, at: i * gap });
+    if (r.canD && !r.noBack) list.push({ on: a, kind: hitArm(by(state, d)), win: r.back, at: i * gap + gap / 2 });
+  });
+  if (!list.length) return;
+  const o = $('hitfx'), wait = ms => new Promise(r => setTimeout(r, ms)), seen = {};
+  o.innerHTML = list.map(h => { const n = seen[h.on] = (seen[h.on] ?? -1) + 1; return `<div class="hit" data-c="${h.on}" data-kind="${h.kind}" data-n="${n}" data-win="${+h.win}">${hitArt[h.kind](h.win ? HIT_RED : HIT_GREY)}</div>`; }).join('');
+  placeHits();
+  const end = list[list.length - 1].at;
+  [...o.children].forEach((e, i) => {
+    const h = list[i], svg = e.firstChild, delay = 150 + h.at;
+    const play = (el, k, opt) => el.animate(k, { delay, fill: 'backwards', ...opt });
+    // 魏蜀吳試玩版的音效：打敗對方用兵器（或說服）的聲音，守住一律盾牌聲
+    if (window.sfx) setTimeout(() => { if (!run.stop) sfx(h.win ? h.kind : 'block'); }, delay);
+    if (still) return;
+    if (h.kind === 'foot' || h.kind === 'horse') {
+      // the blade comes from above: right to left for the slanting cut, left to right (= downwards once turned) for the horse's
+      const from = h.kind === 'foot' ? 'inset(-60% -10% -60% 105%)' : 'inset(-60% 105% -60% -10%)';
+      play(svg, [{ clipPath: from }, { clipPath: 'inset(-60% -10% -60% -10%)' }], { duration: h.kind === 'foot' ? 190 : 240, easing: 'cubic-bezier(.5,0,.9,.6)' });
+    } else if (h.kind === 'bow') {
+      play(svg, [{ transform: 'scale(.1) rotate(-25deg)', opacity: 0 }, { transform: 'scale(1.18)', opacity: 1, offset: .55 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'ease-out' });
+    } else {
+      svg.style.transformOrigin = '78% 95%';
+      play(svg, [{ transform: 'scale(.15)', opacity: 0 }, { transform: 'scale(1.08)', opacity: 1, offset: .65 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'ease-out' });
+      svg.querySelectorAll('.wd').forEach((w, k) => play(w, [{ opacity: 0 }, { opacity: 1 }], { duration: 90, delay: delay + 200 + k * 70 }));
+    }
+    // a blow that fells shakes the card's picture; one that is held only nudges it
+    setTimeout(() => {
+      const c = !run.stop && $('fight').querySelector(`.cd[data-f="${h.on}"] .cube`), s = h.win ? 5 : 1.5;
+      if (c) c.animate([0, -s, s, -s * .6, s * .4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 });
+    }, delay + 150);
+  });
+  await wait(150 + end + 300 + 850); // the last blow lands, then everything rests a moment
+  if (run.stop) return;
+  // the marks fade while the beaten cards turn dark
+  const marks = [...o.children];
+  marks.forEach(e => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: 'ease-in', fill: 'forwards' }));
+  setTimeout(() => marks.forEach(e => e.remove()), 450);
 }
 function drawFight() {
   const t = $('fight');
@@ -2088,7 +2214,7 @@ function drawFight() {
   const faces = (id, r, flash) => { const d = TYPES[by(state, id).type].die; if (flash !== undefined) return [flash, esc(d[rd6()].label), esc(d[rd6()].label)]; /* all three faces spin while rolling */ if (r === undefined) return [0, 1, 2].map(i => esc(d[i].label)); return [esc(d[r].label), esc(d[(r + 1) % 6].label), esc(d[(r + 2) % 6].label)]; };
   const o = bt.step === 'ready' ? oddsMulti(state, bt.aids, bt.dids) : null;
   const R = bt.res, dead = result ? bt.aids.map((a, ai) => R[ai].some(r => r && r.back)) : [];
-  const can = result ? convertible() : [], choose = result && can.some(Boolean) && human(bt.as) && mineBattle();
+  const can = result ? convertible() : [], pickable = can.map((c, i) => c && bt.aids.some((a, ai) => R[ai][i] && R[ai][i].hit && !R[ai][i].soft)), choose = result && pickable.some(Boolean) && human(bt.as) && mineBattle();
   // 命運卡: once flipped, the card itself stands beside its fighter's panel (hidden until its flip animation has landed there)
   // it floats just outside the panels (the attacker's on the left, the defender's on the right), so the panels never move or resize for it
   const fate = (id, k, key) => k === null || k === undefined || !result ? '' : fateCard(by(state, id), k, key, !fateDone.has(key)).replace('<div class="fc', `<div data-o="${id}" class="fc`);
@@ -2127,9 +2253,9 @@ function drawFight() {
   const dCards = bt.dids.map((d, di) => {
     const T = TYPES[by(state, d).type], hit = result && R.some(row => row[di] && row[di].hit);
     let ft = '';
-    if (result) ft = hit ? '敗' + (choose && can[di] ? ` <button class="kl" data-i="${di}">殺</button><button class="cv2" data-i="${di}">招降</button>` : '') : bt.aids.some((a, ai) => R[ai][di] && R[ai][di].back) ? '勝' : '守住';
+    if (result) ft = hit ? (can[di] && !pickable[di] ? '歸降' : '敗') + (choose && pickable[di] ? ` <button class="kl" data-i="${di}">殺</button><button class="cv2" data-i="${di}">招降</button>` : '') : bt.aids.some((a, ai) => R[ai][di] && R[ai][di].back) ? '勝' : '守住';
     ft += ctlAt('d', di);
-    const lines = result ? bt.aids.map((a, ai) => { const r = R[ai][di]; if (!r) return ''; return `<div class="sm res">${r.canA ? `攻 ${r.aAtk} 對守 ${r.dDef}` : '這面不能出手'}；${r.canD ? `還擊 ${r.dAtk} 對守 ${r.aDef}` : '不能還擊'}</div>`; }).join('') : '';
+    const lines = result ? bt.aids.map((a, ai) => { const r = R[ai][di]; if (!r) return ''; return `<div class="sm res">${r.canA ? `攻 ${r.aAtk} 對守 ${r.dDef}` : '這面不能出手'}；${r.canD && !r.noBack ? `還擊 ${r.dAtk} 對守 ${r.aDef}` : '不能還擊'}</div>`; }).join('') : '';
     return `<div class="cd" data-f="${d}" style="background:${colD}"><h3>守 - ${esc(longName(T))}</h3>${cube(faces(d, rolled ? bt.rds[di] : undefined, rolling ? bt.flash[na + di] : undefined), rolled && !rolling, hit)}` +
       `<div class="inf">` + (o ? `<div class="sm">擊敗機會 ${pct(o.hit[di])}</div>` : '') + lines + heaven('d', di) + `</div><div class="ft">${ft}</div></div>` + fate(d, bt.kds && bt.kds[di], 'd' + di);
   });
@@ -2156,6 +2282,7 @@ function drawFight() {
   }
   placeFateCards(t);
   if (result) playFate(); else stopFate();
+  placeHits();
   t.classList.toggle('fx', !!fateRun);
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   for (const b of t.querySelectorAll('.roll')) b.onclick = () => { bt.go = { ...(bt.go || {}), [b.dataset.s]: true }; draw(); sync(); };
@@ -2165,7 +2292,7 @@ function drawFight() {
   for (const c of t.querySelectorAll('.as')) c.onchange = () => { const id = +c.dataset.id; bt.aids = c.checked ? [...bt.aids, id] : bt.aids.filter(x => x !== id); draw(); sync(); };
   // 殺／招降: each beaten enemy that can be persuaded gets its own choice; the fight ends once all are chosen
   const pick = bt.pick || (bt.pick = {});
-  const decide = (i, v) => { pick[i] = v; const need = can.map((c, j) => c ? j : -1).filter(j => j >= 0); if (need.every(j => j in pick)) done(bt.dids.map((d, j) => !!pick[j])); else draw(); };
+  const decide = (i, v) => { pick[i] = v; const need = pickable.map((c, j) => c ? j : -1).filter(j => j >= 0); if (need.every(j => j in pick)) done(bt.dids.map((d, j) => pickable[j] ? !!pick[j] : !!can[j])); else draw(); };
   for (const b of t.querySelectorAll('.kl')) { b.onclick = () => decide(+b.dataset.i, false); if (pick[b.dataset.i] === false) b.style.outline = '3px solid #ff0'; }
   for (const b of t.querySelectorAll('.cv2')) { b.onclick = () => decide(+b.dataset.i, true); if (pick[b.dataset.i] === true) b.style.outline = '3px solid #ff0'; }
 }
@@ -2879,6 +3006,7 @@ addEventListener('pointermove', e => {
     drag.moved = true;
     drag.ghost = pieceSvg(drag.t, dp.side, drag.from === 'deck'); drag.ghost.id = 'dghost';
     document.body.appendChild(drag.ghost);
+    if (window.sfx) sfx('pick');
   }
   drag.ghost.style.left = e.clientX + 'px'; drag.ghost.style.top = e.clientY + 'px';
   resBox.classList.toggle('hot', overRes(e.clientX, e.clientY));
@@ -2922,6 +3050,7 @@ addEventListener('pointerup', e => {
   } else if (d.from !== 'deck' && (overDeck(e.clientX, e.clientY) || !c)) take(); // dropped back on the deck (or off the board): put it back
   else if (c) err = '只能放在發光的佈兵格';
   dpSync(); draw();
+  if (err && window.sfx) sfx('deny');
   if (err) { $('hint').textContent = err; $('hint').style.color = 'var(--red)'; setTimeout(() => { $('hint').style.color = ''; }, 1500); }
 });
 addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; resBox.classList.remove('hot'); });
@@ -2945,7 +3074,7 @@ let tipT = null, tipKey = '';
 function tipHide() { clearTimeout(tipT); tipT = null; tipKey = ''; tip.classList.remove('on'); }
 function tipShow(t, side, rect, grey) {
   const T = TYPES[t];
-  tip.innerHTML = `<h5>${esc(longName(T))}<small>${({ lord: '主公', general: '武將', soldier: '士兵' })[T.rank]} · 走 ${T.speed} 格 · COST ${COST[t]}${t === 'qi' ? ' · 不能組陣' : ''}</small></h5>` +
+  tip.innerHTML = `<h5>${esc(longName(T))}<small>${({ lord: '主公', general: '武將', strategist: '軍師', soldier: '士兵' })[T.rank]}${T.b ? ' · ' + T.b : ''} · 走 ${T.speed} 格 · COST ${COST[t]}${t === 'qi' || T.b === '騎' ? ' · 不能組陣' : ''}</small></h5>` + (T.skill ? `<div class="mut" style="white-space:pre-wrap;margin:2px 0 4px">本能：${esc(T.skill)}</div>` : '') +
     '<div class="faces">' + T.die.map(f => `<div class="${f.t === 'name' ? 'nm' : ''}">${esc(f.label)}</div>`).join('') + '</div>' +
     (T.fate.length ? '<div class="fcs">' + T.fate.map((_, k) => fateCard({ type: t, side }, k, k)).join('') + '</div><div class="mut">擲到名字（黃框）＝翻一張命運卡</div>' : '<div class="mut">士兵沒有命運卡</div>');
   if (grey) for (const e of tip.querySelectorAll('.fc')) e.style.background = '#8a8a8a';
@@ -2977,7 +3106,7 @@ $('svg').addEventListener('pointermove', e => {
 $('svg').addEventListener('pointerleave', tipHide);
 addEventListener('pointerdown', tipHide, true);
 
-reset();
+if (typeof SGK === 'undefined') reset(); // 魏蜀吳試玩版由 sgk_ui.js 換好角色後才開局
 </script>
 </body>
 </html>
