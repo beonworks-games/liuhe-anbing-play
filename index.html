@@ -1937,7 +1937,7 @@ function editFace(k, i, txt) {
 }
 
 // ---- saved dice: kept in the page's shared database, loaded by everyone who opens the link ----
-const diceRef = () => (PUB ? localDb : dbm).doc('settings/dice');
+const diceRef = () => (PUB ? localDb : dbm).doc(typeof SGK === 'undefined' ? 'settings/dice' : 'settings/dice-sgk'); // 兩個版本角色不同，骰面分開存
 const when = t => { const d = new Date(t); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const setDiceStat = t => { diceStat = t; const e = $('dicestat'); if (e) e.textContent = t; };
 async function saveDice() {
@@ -2653,11 +2653,12 @@ for (const b of document.querySelectorAll('[data-m]')) b.onclick = () => {
 
 // ---- online play: one shared document per room, the player whose turn it is writes ----
 let dbm = null, myId = null, wq = { busy: false, dirty: false };
+const ROOM_VER = typeof SGK === 'undefined' ? '0.10' : 'sgk'; // 兩個版本的角色和規則不同，不能進同一個房間
 const roomRef = code => dbm.doc('games/' + code);
 const setStat = t => { $('onstat').textContent = t; };
 function leaveRoom() { if (online && online.unsub) online.unsub(); online = null; setStat(''); }
 function payload() {
-  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } };
+  return { ver: ROOM_VER, seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } };
 }
 async function flush() {
   if (wq.busy) { wq.dirty = true; return; }
@@ -2674,7 +2675,7 @@ function sync() {
   flush();
 }
 const seatText = () => {
-  const p = online.players || [], names = ['藍方（蜀）', '紅方（魏）'];
+  const p = online.players || [], names = ROOM_VER === 'sgk' ? ['藍方', '紅方'] : ['藍方（蜀）', '紅方（魏）'];
   const me = online.seat < 0 ? '你在旁觀' : '你是' + names[online.seat];
   return `房間碼 ${online.code} · ${me}` + (!p[1] ? ' · 等待對手加入，把房間碼傳給朋友' : '');
 };
@@ -2751,12 +2752,14 @@ async function openRoom(code, create) {
   try {
     let seat = -1, players;
     if (create) {
-      reset(); players = [myId, null]; seat = 0;
+      players = [myId, null]; seat = 0;
       online = { code, seat, ref, local: 1, seen: 1, players };
-      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } });
+      reset();
+      await ref.set({ players, ...payload() });
     } else {
       const snap = await ref.get();
       if (!snap.exists) return setStat('找不到這個房間碼');
+      if ((snap.data().ver || '0.10') !== ROOM_VER) return setStat(ROOM_VER === 'sgk' ? '這個房間是原型 0.10 的，請用 0.10 的頁面加入。' : '這個房間是魏蜀吳試玩版的，請用魏蜀吳版的頁面加入。');
       players = snap.data().players.slice();
       if (players[0] === myId) seat = 0; else if (players[1] === myId) seat = 1;
       else if (!players[1]) {
