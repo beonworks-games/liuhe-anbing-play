@@ -2346,7 +2346,7 @@ function editFace(k, i, txt) {
 }
 
 // ---- saved dice: kept in the page's shared database, loaded by everyone who opens the link ----
-const diceRef = () => (PUB ? localDb : dbm).doc('settings/dice');
+const diceRef = () => (PUB ? localDb : dbm).doc(typeof SGK === 'undefined' ? 'settings/dice' : 'settings/dice-sgk'); // 兩個版本角色不同，骰面分開存
 const when = t => { const d = new Date(t); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const setDiceStat = t => { diceStat = t; const e = $('dicestat'); if (e) e.textContent = t; };
 async function saveDice() {
@@ -3062,11 +3062,12 @@ for (const b of document.querySelectorAll('[data-m]')) b.onclick = () => {
 
 // ---- online play: one shared document per room, the player whose turn it is writes ----
 let dbm = null, myId = null, wq = { busy: false, dirty: false };
+const ROOM_VER = typeof SGK === 'undefined' ? '0.10' : 'sgk'; // 兩個版本的角色和規則不同，不能進同一個房間
 const roomRef = code => dbm.doc('games/' + code);
 const setStat = t => { $('onstat').textContent = t; };
 function leaveRoom() { if (online && online.unsub) online.unsub(); online = null; setStat(''); }
 function payload() {
-  return { seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } };
+  return { ver: ROOM_VER, seq: online.local, who: online.seat, s: JSON.stringify(state), log: JSON.stringify(log), dice: JSON.stringify(diceOf()), bt: bt ? JSON.stringify(bt) : '', phase, moved: moved.slice(), cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } };
 }
 async function flush() {
   if (wq.busy) { wq.dirty = true; return; }
@@ -3083,7 +3084,7 @@ function sync() {
   flush();
 }
 const seatText = () => {
-  const p = online.players || [], names = ['藍方（蜀）', '紅方（魏）'];
+  const p = online.players || [], names = ROOM_VER === 'sgk' ? ['藍方', '紅方'] : ['藍方（蜀）', '紅方（魏）'];
   const me = online.seat < 0 ? '你在旁觀' : '你是' + names[online.seat];
   return `房間碼 ${online.code} · ${me}` + (!p[1] ? ' · 等待對手加入，把房間碼傳給朋友' : '');
 };
@@ -3160,12 +3161,14 @@ async function openRoom(code, create) {
   try {
     let seat = -1, players;
     if (create) {
-      reset(); players = [myId, null]; seat = 0;
+      players = [myId, null]; seat = 0;
       online = { code, seat, ref, local: 1, seen: 1, players };
-      await ref.set({ players, seq: 1, who: 0, s: JSON.stringify(state), log: '[]', bt: '', phase, moved: [], cfg: { game: GAME, actions: CFG.actions, rest: CFG.rest, flank: CFG.flank, formAll: CFG.formAll, formDef: CFG.formDef, terrain: CFG.terrain, fort: CFG.fort, map: CFG.map, recruitOn: CFG.recruitOn, zRounds: CFG.zRounds, squad: CFG.squad, sq: SQUAD } });
+      reset();
+      await ref.set({ players, ...payload() });
     } else {
       const snap = await ref.get();
       if (!snap.exists) return setStat('找不到這個房間碼');
+      if ((snap.data().ver || '0.10') !== ROOM_VER) return setStat(ROOM_VER === 'sgk' ? '這個房間是原型 0.10 的，請用 0.10 的頁面加入。' : '這個房間是魏蜀吳試玩版的，請用魏蜀吳版的頁面加入。');
       players = snap.data().players.slice();
       if (players[0] === myId) seat = 0; else if (players[1] === myId) seat = 1;
       else if (!players[1]) {
@@ -3843,7 +3846,7 @@ runAI = function () {
   // 佈兵時展開面板；按「出陣！」佈完之後自動收起
   let wasDp = false;
   window.sgkAutoFold = () => {
-    const now = !!dp;
+    const now = !!dp || (mode === 3 && (!online || !!(state && state.deploy))); // 綫上：建房、等對手佈兵時也要看得到面板
     if (now && !wasDp && wrap.classList.contains('fold')) setFold(false, true);
     if (!now && wasDp && state && state.winner === null && !wrap.classList.contains('fold')) requestAnimationFrame(() => setFold(true, true));
     wasDp = now;
@@ -3989,6 +3992,141 @@ for (const b of document.querySelectorAll('[data-m]')) {
 }
 drawSquad = function () { const b = $('squadbox'); if (b) b.hidden = true; }; // 舊的組隊表用 0.10 的角色，試玩版改用佈兵選角
 reset();
+
+// ==== 魏蜀吳試玩版的綫上對戰（2026-12-24）====
+// 房間文件和 0.10 一樣（games/房間碼，行動的一方寫整盤棋）。多出來的是開局佈兵：
+//   房間裡的棋局先是「佈兵中」（state.deploy，state.gid＝這一局的編號），雙方在自己的畫面同時選勢力、佈兵，看不到對方；
+//   按「出陣！」時把自己的佈兵寫到 games/房間碼-d座位（各寫各的，不會互相蓋掉）；兩份都到齊，由建房的藍方合成開局。
+let oDocs = [null, null], oUnsub = [], oFresh = false, oLastCast = null;
+const oDeploy = () => mode === 3 && !!online && !!state && !!state.deploy;
+const oReady = i => !!oDocs[i] && !!state.gid && oDocs[i].g === state.gid && !!online.players && oDocs[i].by === online.players[i];
+const oRef = i => dbm.doc('games/' + online.code + '-d' + i);
+// 兩邊選了同一個勢力時，加上顏色才分得出來
+function oNames(facs) {
+  if (!Array.isArray(facs) || !facs.every(f => SGK_FACS.includes(f))) return;
+  facs.forEach((f, i) => { SGK_SIDE_FAC[i] = f; NAMES[i] = facs[0] === facs[1] ? f + (i ? '紅' : '藍') : f; });
+}
+function oBegin(gid) {
+  clearTimeout(timer);
+  CFG.squad = true; $('squad').checked = true;
+  const seat = online ? online.seat : -1;
+  dp = seat < 0 ? null : { side: seat, done: [false, false], pieces: [], reserve: [[], []], sent: false };
+  state = { ...newGame(), pieces: [], reserve: [[], []], deploy: true, gid, turn: 0 };
+  log = []; fx = null; shownRest.clear(); tglowTurn = state.ply; tglow = null;
+  group = []; pend = null; before = null; moved = []; bt = null; placing = false; phase = 'deploy';
+  if (dp) NAMES[seat] = SGK_SIDE_FAC[seat];
+  draw(); oCheck();
+}
+{
+  const r0 = reset;
+  reset = function () { if (mode !== 3 || GAME !== 'zhan') return r0(); oBegin(online ? Math.random().toString(36).slice(2, 12) : null); };
+  // 出陣：送出自己的佈兵，等對手
+  const n0 = dpNext;
+  dpNext = function () {
+    if (!oDeploy() || !dp) return n0();
+    if (dp.done[dp.side] && !dp.sent) oSend();
+    draw();
+  };
+  const g0 = dragStart; dragStart = function () { if (dp && dp.sent) return; return g0.apply(this, arguments); };
+  const k0 = drawDeck;
+  drawDeck = function () {
+    if (!oDeploy()) return k0();
+    if (!dp.sent) k0();
+    else {
+      deckBox.innerHTML = `<h4><span style="color:${SIDECOL[dp.side]}">${NAMES[dp.side]}方已出陣</span></h4>`;
+      resBox.innerHTML = '<div class="t">後援增兵</div><div class="chips">' + dp.reserve[dp.side].map(t => `<span class="chip">${unitName(t)}（${COST[t]}）</span>`).join('') + '</div>';
+      $('status').textContent = '已出陣'; $('hint').textContent = '等對手佈好兵就開戰。';
+    }
+    const m = document.createElement('div'); m.className = 'msg'; m.id = 'ofoe'; m.style.fontWeight = 700;
+    m.textContent = !online.players || !online.players[1] ? '對手還沒加入。你可以先佈兵。' : oReady(1 - dp.side) ? '對手已經佈好兵，等你出陣。' : dp.sent ? '等待對手佈兵…' : '對手也在佈兵（雙方互相看不到，都出陣才開戰）。';
+    deckBox.insertBefore(m, deckBox.children[1] || null);
+  };
+  // 佈兵中送出的棋局不帶棋子，免得對手看到
+  const p0 = payload;
+  payload = function () { const o = p0(); if (state.deploy) o.s = JSON.stringify({ ...state, pieces: [], reserve: [[], []] }); return o; };
+  const a0 = applyRemote;
+  applyRemote = function (d) {
+    const st = JSON.parse(d.s), fresh = oFresh; oFresh = false;
+    if (st.deploy) {
+      if (state.deploy && state.gid && state.gid === st.gid) { if (d.dice) setDice(JSON.parse(d.dice)); return draw(); } // 同一次佈兵：保留自己排好的
+      dp = null; tglowTurn = st.ply; tglow = null;
+      a0(d); return oBegin(st.gid);
+    }
+    dp = null; oNames(st.facs);
+    a0(d);
+    // 對手施計：這邊也播一次大字
+    const c = st.cast; if (!c || c.k === oLastCast) return;
+    oLastCast = c.k; if (!fresh) showScheme(c.side ? 1 : 0, String(c.who).slice(0, 8), String(c.name).slice(0, 8), () => {});
+  };
+  const showScheme = schemeBanner;
+  schemeBanner = function (side, who, name, then) {
+    if (mode === 3 && online && online.seat >= 0) { oLastCast = Math.random().toString(36).slice(2); state.cast = { k: oLastCast, side, who, name }; sync(); }
+    return showScheme(side, who, name, then);
+  };
+  const e0 = done; done = function () { const r = e0.apply(this, arguments); sync(); return r; }; // 戰鬥後補寫的戰報（本能、命運卡效果）也送給對手
+  const l0 = leaveRoom; leaveRoom = function () { oUnsub.splice(0).forEach(f => f()); oDocs = [null, null]; dp = null; return l0(); };
+  const o0 = openRoom;
+  openRoom = async function (code, create) {
+    oFresh = true; oLastCast = null;
+    await o0(code, create);
+    if (!online || online.seat < 0) return;
+    for (const i of [0, 1]) oUnsub.push(oRef(i).onSnapshot(s => { oDocs[i] = s.exists ? s.data() : null; oCheck(); }, () => {}));
+  };
+}
+async function oSend() {
+  const seat = dp.side, me = dp;
+  const doc = { g: state.gid, by: myId, fac: SGK_SIDE_FAC[seat], p: JSON.stringify(dpField(seat).map(p => [p.type, p.q, p.r, p.f])), r: JSON.stringify(dp.reserve[seat]) };
+  me.sent = true;
+  try { await oRef(seat).set(doc); oDocs[seat] = doc; oCheck(); }
+  catch (e) { me.sent = false; me.done = [false, false]; setStat('送出佈兵失敗：' + (e && e.code || e) + '，請再按一次「出陣！」'); draw(); }
+}
+// 對手送來的佈兵照規則檢查一遍（勢力、佈兵格、主位、數量、cost），不合規則回傳 null
+function oArmy(doc, side) {
+  try {
+    if (!SGK_FACS.includes(doc.fac)) return null;
+    const ok = new Set([...sgkKeys(doc.fac), ...sgkSoldiers()]), field = JSON.parse(doc.p), res = JSON.parse(doc.r), all = [...field.map(x => x[0]), ...res];
+    const lord = t => TYPES[t].rank === 'lord', cells = new Set(field.map(x => x[1] + ',' + x[2]));
+    if (!all.every(t => ok.has(t)) || all.some((t, i) => TYPES[t].rank !== 'soldier' && all.indexOf(t) !== i)) return null;
+    if (field.filter(x => lord(x[0])).length !== 1 || res.some(lord) || field.length > CFG.army || cells.size !== field.length) return null;
+    if (all.reduce((s, t) => s + COST[t], 0) > SQUAD_CAP) return null;
+    if (!field.every(([t, q, r, f]) => inZone(side, q, r) && isSlot(side, q, r) === lord(t) && [0, 1, 2, 3, 4, 5].includes(f))) return null;
+    return { pieces: field.map(([type, q, r, f]) => ({ id: 0, side, type, q, r, f, rest: false, lordOf: lord(type) ? side : null })), res };
+  } catch (e) { return null; }
+}
+let oShown = '';
+function oCheck() {
+  if (!oDeploy() || online.seat < 0 || !dp) return;
+  const seat = online.seat;
+  if (oReady(seat) && !dp.sent) { // 重新整理後回到房間：找回已送出的佈兵
+    const a = oArmy(oDocs[seat], seat);
+    if (a) { SGK_SIDE_FAC[seat] = NAMES[seat] = oDocs[seat].fac; dp.pieces = a.pieces; dp.reserve[seat] = a.res; dp.sent = true; dp.done[seat] = true; dpSync(); draw(); }
+  }
+  const key = [state.gid, oReady(0), oReady(1)].join(); if (key !== oShown) { oShown = key; draw(); }
+  if (seat !== 0 || !oReady(0) || !oReady(1)) return;
+  const army = [0, 1].map(i => oArmy(oDocs[i], i));
+  if (!army[0] || !army[1]) return setStat('佈兵資料不合規則，請按「重新開局」再佈一次。');
+  const gid = state.gid, facs = oDocs.map(d => d.fac);
+  oNames(facs);
+  dp = { side: 0, done: [true, true], pieces: army.flatMap(a => a.pieces), reserve: army.map(a => a.res) };
+  dpStart();
+  Object.assign(state, { facs, gid }); sync();
+}
+// 畫面：觀戰者的佈兵等待、標題旁的房間狀態（右邊面板收起時也看得到）
+{
+  const chip = document.createElement('span'); chip.id = 'onchip'; chip.className = 'mut'; chip.style.cssText = 'font-size:13px';
+  document.querySelector('.toprow').appendChild(chip);
+  const paint = () => { chip.textContent = mode === 3 && online ? $('onstat').textContent : ''; };
+  new MutationObserver(paint).observe($('onstat'), { childList: true, characterData: true, subtree: true });
+  const d0 = draw;
+  draw = function () {
+    if (mode === 3 && dp && online && online.seat < 0) dp = null; // 座位被別人先搶到，變成旁觀
+    d0.apply(this, arguments); paint();
+    $('squad').closest('.box').hidden = true;
+    if (mode !== 3 || !state || !state.deploy || dp) return;
+    $('hud').hidden = $('wins').hidden = true; $('status').hidden = false; $('hint').textContent = '';
+    $('status').textContent = online ? '雙方佈兵中，都出陣後開戰。' : '請建立房間，或輸入房間碼加入';
+  };
+}
 </script>
 </body>
 </html>
