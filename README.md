@@ -4,7 +4,7 @@
 
 **https://beonworks-games.github.io/liuhe-anbing-play/**（原型 0.10）
 
-**https://beonworks-games.github.io/liuhe-anbing-play/sgk.html**（魏蜀吳試玩版，28 個角色，雙方各自佈兵；兩個版本的房間不能互通）
+**https://beonworks-games.github.io/liuhe-anbing-play/sgk.html**（魏蜀吳試玩版，28 個角色，雙方各自佈兵；選單有【教學試玩】，一步一步教你玩；兩個版本的房間不能互通）
 
 - 對電腦、兩人同機、線上對戰（建立房間後把 5 個字的房間碼傳給朋友，朋友輸入就能加入；第三個人加入是旁觀）。
 - 線上對戰走免費的公開 MQTT 伺服器，偶爾可能斷線，房間內容不加密。

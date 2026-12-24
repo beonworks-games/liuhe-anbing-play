@@ -3506,7 +3506,7 @@ deckBox.addEventListener('pointerover', e => {
   const d = e.target.closest('.dcard'); if (!d || drag || e.pointerType === 'touch') return;
   tipWant('d' + d.dataset.t, d.dataset.t, dp ? dp.side : 0, d.getBoundingClientRect(), true);
 });
-deckBox.addEventListener('pointerleave', tipHide);
+deckBox.addEventListener('pointerleave', () => tipHide());
 $('svg').addEventListener('pointermove', e => {
   if (drag || e.pointerType === 'touch' || bt) return tipHide();
   const c = cellAt(e.clientX, e.clientY), p = c && at(state, c[0], c[1]);
@@ -3515,8 +3515,107 @@ $('svg').addEventListener('pointermove', e => {
   const cx = m.e + x * k, cy = m.f + y * k, rr = S * k;
   tipWant('b' + p.id + p.type + p.q + ',' + p.r, p.type, p.side, { left: cx - rr, right: cx + rr, top: cy - rr, height: 2 * rr }, false);
 });
-$('svg').addEventListener('pointerleave', tipHide);
-addEventListener('pointerdown', tipHide, true);
+$('svg').addEventListener('pointerleave', () => tipHide());
+addEventListener('pointerdown', () => tipHide(), true);
+
+// ---- 滑鼠移到格子上：棋盤左下的空白處顯示這格的地形資料（2026-12-24，負責人要求） ----
+// 固定放在棋盤外面，不跟著滑鼠、不蓋住棋格；棋子的資料照舊浮在棋子旁邊。
+// 每種地形一組 [對誰, 效果, 哪些棋子適用]；格子上有棋子時，適用的那幾行會亮起來。魏蜀吳版在 sgk_ui.js 補上兵種和角色的部分。
+const TI_KINDS = ['', 'hill', 'forest', 'river', 'fort'];
+const tiAll = () => true, tiCav = p => p.type === 'qi' || TYPES[p.type].b === '騎';
+function terrainRows(t) {
+  const up = '走上山就要停下（陣也一樣）；沿相連的山可以繼續走，下山照常';
+  if (t === 'hill') return [['所有棋子', '每一面守 +1', tiAll], ['移動', up]];
+  if (t === 'fort') return [
+    ['佔領', '己方棋子站在上面才算佔領，離開就不算'],
+    ['佔領方', '自己的回合開始時士氣 +1' + (CFG.zRounds ? `；${CFG.zRounds} 回合到時，佔較多據點的一方勝` : ''), tiAll],
+    ['所有棋子', '據點也算山：每一面守 +1', tiAll], ['移動', up]];
+  if (t === 'forest') return [
+    ['所有棋子', '在林中只會被主攻者攻擊，夾擊夥伴和陣的其他成員打不到', tiAll],
+    ['移動', '走進林就要停下（陣也一樣）'],
+    ['騎', '從林出發只能走 1 格', tiCav]];
+  if (t === 'river') return [
+    ['移動', '走進河就要停下（陣也一樣）'],
+    ['所有棋子', '從河出發只能走 1 格；陣裡有一隻在河中，全陣只能走 1 格', tiAll]];
+  return [['所有棋子', '沒有特別效果，照常移動和戰鬥']];
+}
+const tinfo = document.createElement('div'); tinfo.id = 'tinfo'; tinfo.hidden = true;
+// 棋盤正下方的一排：左邊地形資料、右邊後援增兵框（2026-12-24，負責人要求）；太窄時上下排，後援增兵框在上
+const under = document.createElement('div'); under.id = 'under';
+$('svg').after(under); under.append(tinfo, resBox);
+css.textContent += `
+#tinfo{position:absolute;z-index:2;box-sizing:border-box;pointer-events:none;display:grid;font-size:13px;line-height:1.5}
+#tinfo[hidden]{display:none}
+#under{display:flex;gap:16px;align-items:flex-start;grid-column:1/-1}
+#under.narrow{flex-direction:column;gap:0}
+#under.narrow>#resbox{order:-1}
+#tinfo.flow{position:static;margin-top:8px;flex:1 1 0;min-width:0}
+#under.narrow>#tinfo.flow{flex:none;width:100%}
+#under:not(.narrow)>#resbox{flex:0 0 280px;width:auto}
+#under.pair>#tinfo{font-size:12px;line-height:1.45}
+#under.pair>#tinfo h5{font-size:14px}
+#under.pair>#tinfo h5 small{font-size:12px}
+#under.pair>#tinfo p{padding:1px 6px}
+#tinfo>div{grid-area:1/1;visibility:hidden}
+#tinfo>div.on{visibility:visible}
+#tinfo h5{margin:0 0 4px;font-size:16px;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#tinfo h5 i{width:14px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.35);flex:none}
+#tinfo h5 small{font-size:13px;font-weight:700}
+#tinfo p{margin:0;padding:2px 6px;border-left:3px solid var(--line)}
+#tinfo p.hit{border-left-color:#e8a317;background:rgba(232,163,23,.18)}
+`;
+let tiCell = null;
+function drawTerrainInfo() {
+  tinfo.hidden = GAME !== 'zhan' || !state;
+  if (tinfo.hidden) return;
+  if (tiCell && !onBoard(...tiCell)) tiCell = null;
+  const now = tiCell ? terr(...tiCell) || '' : null, P = tiCell && view().pieces.find(p => p.q === tiCell[0] && p.r === tiCell[1]);
+  // 五種地形疊在同一格，只顯示一種：高度固定，滑鼠換格時文字不會上下跳
+  tinfo.innerHTML = `<div class="${now === null ? 'on' : ''}"><h5>地形資料</h5><p>滑鼠移到棋盤的格子上，這裡會顯示那格的地形效果</p></div>` + TI_KINDS.map(t => {
+    const p = t === now ? P : null;
+    return `<div class="${t === now ? 'on' : ''}"><h5><i style="background:${t ? TCOL[t][0] : '#e3d3ad'}"></i>${t ? TERRAIN[t] : '平地'}${p ? `<small style="color:${SIDECOL[p.side]}">${esc(NAMES[p.side] + '・' + longName(TYPES[p.type]))}在這格</small>` : ''}</h5>` +
+      terrainRows(t).map(([who, txt, on]) => `<p class="${p && on && on(p) ? 'hit' : ''}"><b>${esc(who)}</b>：${esc(txt)}</p>`).join('') + '</div>';
+  }).join('');
+  placeTerrainInfo();
+}
+// 找位置：先試棋盤左邊，不夠寬就往左下的缺角靠，都放不下（手機、窄視窗）就排在棋盤下面
+function placeTerrainInfo() {
+  if (tinfo.hidden) return;
+  const svg = $('svg'), mv = svg.getAnimations ? svg.getAnimations() : [];
+  if (mv.length) { mv[0].finished.then(placeTerrainInfo, () => {}); return; } // 面板收起／展開的滑動還沒停
+  const m = svg.getScreenCTM(), box = svg.parentNode.getBoundingClientRect(), end = svg.getBoundingClientRect().bottom;
+  if (!m || !box.width) return;
+  const col = {}; // 每一直行最下面的邊
+  for (const [q, r] of CELLS) col[q] = Math.max(col[q] ?? -1e9, m.f + (xy(q, r)[1] + H / 2) * m.a);
+  const qs = Object.keys(col).map(Number).filter(q => q <= 0).sort((a, b) => a - b), gap = 12;
+  tinfo.classList.remove('flow'); under.classList.remove('pair'); under.classList.toggle('narrow', box.width < 520);
+  for (let i = 0; i < qs.length; i++) {
+    const right = m.e + (xy(qs[i], 0)[0] - S) * m.a - gap;
+    let left = Math.max(box.left, right - 340);
+    if (right - left < 240) left = Math.max(10, right - 240); // 棋盤外左邊還有空白就用
+    if (right - left < 165) continue;
+    tinfo.style.width = right - left + 'px';
+    const h = tinfo.offsetHeight, hud = $('hud').getBoundingClientRect().bottom + 8;
+    // 棋盤比畫面高時，左邊的面板停在畫面底部，不用捲下去才看得到
+    const top = i ? end - h : Math.min(end, Math.max(innerHeight - 8, h + (right > box.left ? hud : 8))) - h;
+    if (i && top < col[qs[i - 1]] + gap) continue;
+    if (!i && top < hud && right > box.left) continue;
+    tinfo.style.left = left - box.left + 'px'; tinfo.style.top = top - box.top + 'px';
+    return;
+  }
+  tinfo.classList.add('flow'); tinfo.style.width = '';
+  under.classList.toggle('pair', !resBox.hidden && box.width >= 520); // 並排時地形資料字小一點
+}
+const tiSet = e => {
+  const c = cellAt(e.clientX, e.clientY);
+  if (!c || (tiCell && c[0] === tiCell[0] && c[1] === tiCell[1])) return; // 滑鼠離開棋盤時留著最後一格，方便慢慢看
+  tiCell = c; drawTerrainInfo();
+};
+$('svg').addEventListener('pointermove', tiSet);
+$('svg').addEventListener('pointerdown', tiSet); // 觸控：點一下格子也會顯示
+addEventListener('resize', placeTerrainInfo);
+addEventListener('scroll', placeTerrainInfo, { passive: true });
+{ const d0 = draw; draw = function () { d0.apply(this, arguments); drawTerrainInfo(); }; }
 
 if (typeof SGK === 'undefined') reset(); // 魏蜀吳試玩版由 sgk_ui.js 換好角色後才開局
 
@@ -3680,6 +3779,28 @@ runAI = function () {
   }, 600);
 };
 
+// ---- 地形資料（draft.js 的 drawTerrainInfo）：補上兵種，以及場上、後備裡跟這種地形有關的角色 ----
+{
+  const baseRows = terrainRows, bow = p => isBow(p), is = k => p => p.type === k;
+  const UNIT = {
+    hill: [['弓', '射山下的敵人，射程 2 格變 3 格（射同在山上的仍是 2 格）', bow], ['騎', '衝鋒的路線中間有山，就不算衝鋒']],
+    forest: [['騎', '從林出發只能走 1 格，所以不能衝鋒', tiCav]],
+    river: [['騎', '從河出發不能衝鋒', tiCav]],
+  };
+  UNIT.fort = UNIT.hill;
+  const HERO = {
+    hill: [['zhangfei', '命運卡「喝斷長坂」把敵方士兵、軍師往後推，身後是山就陣亡']],
+    forest: [['ganning', '從林出擊時攻 +1', is('ganning')], ['luxun', '命運卡「火燒連營」：2 格內站在林裡的敵棋全部陣亡']],
+    river: [['lumeng', '單獨移動時不受河影響：走進不用停，從河出發照常走', is('lumeng')], ['ganning', '從河出擊時攻 +1', is('ganning')]],
+  };
+  HERO.fort = [['sunquan', '站在據點上時，敵方騎兵、騎將不能攻擊他', is('sunquan')], ...HERO.hill];
+  // 佈兵時列出自己勢力的角色（方便挑選），開戰後只列場上和後備有的
+  const around = k => deploying() ? SGK_INFO[k].fac === SGK_SIDE_FAC[dp.side]
+    : state.pieces.some(p => p.type === k) || (state.reserve || []).some(a => a.includes(k));
+  terrainRows = t => baseRows(t).filter(r => !(t === 'forest' && r[0] === '騎')) // 換成下面寫明不能衝鋒的那行
+    .map(r => t === 'river' && r[2] ? [r[0], r[1], p => p.type !== 'lumeng'] : r).concat(UNIT[t] || [], (HERO[t] || []).filter(h => around(h[0])).map(([k, txt, on]) => [TYPES[k].full, txt, on]));
+}
+
 // ---- 音樂、音效開關，右邊面板收起（2026-12-23，mo 的要求）----
 (() => {
   const css = document.createElement('style');
@@ -3816,7 +3937,8 @@ runAI = function () {
   const wrap = document.querySelector('.wrap'), side = document.querySelector('.side');
   const fold = document.createElement('button'); fold.id = 'fold'; side.prepend(fold);
   // 收起時，棋盤縮到剛好放得進畫面高度（HUD＋棋盤不用捲動）
-  const fitBoard = () => {
+  const fitBoard = () => { fitSvg(); placeTerrainInfo(); }; // 棋盤大小變了，地形資料跟著換位置
+  const fitSvg = () => {
     const sv = $('svg'); sv.style.maxWidth = '';
     if (!wrap.classList.contains('fold')) return;
     const r = sv.getBoundingClientRect(); if (!r.height) return;
@@ -3827,7 +3949,7 @@ runAI = function () {
   addEventListener('resize', fitBoard);
   // 順暢收起／展開：先記下各區塊位置，切換版面後從舊位置滑到新位置（只動 transform、opacity，顯示卡負擔很小）
   const slide = change => {
-    const els = [$('svg'), $('hud'), $('wins'), fold].filter(e => e && !e.hidden);
+    const els = [$('svg'), $('hud'), $('wins'), tinfo, fold].filter(e => e && !e.hidden);
     const before = new Map(els.map(e => [e, e.getBoundingClientRect()]));
     change();
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -4126,6 +4248,598 @@ function oCheck() {
     $('hud').hidden = $('wins').hidden = true; $('status').hidden = false; $('hint').textContent = '';
     $('status').textContent = online ? '雙方佈兵中，都出陣後開戰。' : '請建立房間，或輸入房間碼加入';
   };
+}
+// ==== 魏蜀吳試玩版的【教學試玩】（2026-12-24）====
+// 用真正的遊戲畫面和規則，照劇本下一場完整的教學局：對話泡泡解釋，玩家照著按，或按「下一步」由電腦代按。
+// 劇本在檔案下半（TUT_STEPS）。每一步是下面三種之一：
+//   解釋：{ t: 文字, at: 指向 }                      按任何鍵、點畫面或「下一步」就前進
+//   操作：{ t, at, do: [動作], until: () => 做到了沒 } 只有 do 列出的地方按得到；「下一步」由電腦照 do 做一次
+//   觀看：{ watch: async () => {…} }                  敵方照劇本行動，做完自動前進
+// 擲骰、命運卡的結果由 dice 指定（{ 棋子編號: '骰面' 或 '名字:第幾張命運卡' }），所以每次教學都一樣。
+// 改了規則、角色數值或骰面後，要跑 node tests/tutorial.js，確定劇本還走得通、泡泡寫的數字和畫面一致。
+let tutTipOff; // 真的收起角色卡（tipHide 在解釋角色卡時不作用）
+const TUT = { on: false, i: 0, epoch: 0, snaps: [], busy: false, dice: null, queue: null };
+const TUT_CFG = { ...CFG }; // 教學一律用預設規則，不受右邊面板的調整影響
+
+// ---- 版面：泡泡、發光框、代按的游標、右下角三個按鈕 ----
+{
+  const c = document.createElement('style');
+  c.textContent = `
+#title .mcol{display:flex;flex-direction:column;gap:12px}
+#title .mcol button:first-child{flex:1}
+#tut{position:fixed;inset:0;z-index:58;pointer-events:none}
+#tut[hidden],#tutbar[hidden]{display:none}
+#tutring{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#tutring *{fill:none;stroke:#ff9d00;stroke-width:5;stroke-linejoin:round;filter:drop-shadow(0 0 5px #ff9d00);animation:tutring 1.1s ease-in-out infinite}
+@keyframes tutring{50%{opacity:.35}}
+#tutbub{position:absolute;inset:0;animation:tutbreath 2.4s ease-in-out infinite}
+@keyframes tutbreath{50%{transform:scale(1.03)}}
+#tutbub svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 5px 7px rgba(0,0,0,.35))}
+#tutbub path{fill:#fff;stroke:#111;stroke-width:3.5;stroke-linejoin:round}
+#tuttxt{position:absolute;box-sizing:border-box;width:max-content;max-width:min(330px,86vw);padding:13px 17px 11px;color:#111;font-size:16px;line-height:1.55;font-weight:600;text-align:left}
+#tuttxt b{color:#c22f12;font-weight:800}
+#tuttxt .nx{margin-top:5px;font-size:12.5px;font-weight:700;color:#7a7468}
+#tuttxt .nx.do{color:#0a6fc2}
+#tutcur{position:absolute;left:0;top:0;width:30px;height:30px;margin:-2px 0 0 -5px;opacity:0}
+#tutbar{position:fixed;right:14px;bottom:12px;z-index:59;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+#tutbar .pg{font-size:12.5px;font-weight:700;color:var(--ink);background:var(--bg);padding:0 6px;border-radius:4px}
+#tutbar .bs{display:flex;gap:8px}
+#tutbar button{background:#111;color:#fff;border:2px solid #fff;border-radius:9px;padding:7px 13px;font-size:15px;font-weight:700;line-height:1.3;box-shadow:0 3px 10px rgba(0,0,0,.35)}
+#tutbar button small{display:block;font-size:11px;font-weight:500}
+#tutbar #tutnext{background:#c9780a}
+#tutbar button:disabled{opacity:.45}
+@media (max-width:600px){body.tuton{padding-bottom:45vh}#tuttxt{font-size:14px}#tutbar button{padding:5px 9px;font-size:13px}}
+`;
+  document.head.appendChild(c);
+  // 選單：【斬將】下面多一格【教學試玩】
+  const z = document.querySelector('#title [data-g="zhan"]'), col = document.createElement('div'), b = document.createElement('button');
+  col.className = 'mcol'; z.before(col); col.appendChild(z);
+  b.id = 'tutgo'; b.style.letterSpacing = '.06em'; b.style.whiteSpace = 'nowrap'; b.innerHTML = '【教學試玩】<small>一步一步帶你下完一場</small>'; b.onclick = () => tutStart();
+  col.appendChild(b);
+  const o = document.createElement('div'); o.id = 'tut'; o.hidden = true;
+  o.innerHTML = '<svg id="tutring" aria-hidden="true"></svg><div id="tutbub"><svg aria-hidden="true"><path></path></svg><div id="tuttxt" role="status" aria-live="polite"></div></div>' +
+    '<svg id="tutcur" viewBox="0 0 30 30" aria-hidden="true"><path d="M5 2v21l6-5 4 9 4-2-4-9h8z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>';
+  document.body.appendChild(o);
+  const bar = document.createElement('div'); bar.id = 'tutbar'; bar.hidden = true;
+  bar.innerHTML = '<div class="pg"></div><div class="bs"><button id="tutprev">上一步</button><button id="tutquit">離開</button><button id="tutnext"></button></div>';
+  document.body.appendChild(bar);
+}
+
+// ---- 換成劇本：骰子、電腦、自動佈兵 ----
+const tutPlainDice = d => JSON.parse(JSON.stringify(d));
+{
+  const r0 = roll;
+  roll = function () {
+    if (TUT.on && TUT.dice) { TUT.applying = true; setDice(tutPlainDice(DEFAULT_DICE)); TUT.applying = false; TUT.queue = [...bt.aids, ...bt.dids].map(id => TUT.dice[id]); }
+    try { return r0.apply(this, arguments); } finally { TUT.queue = null; }
+  };
+  const f0 = rollFor;
+  rollFor = function (s, id) {
+    const w = TUT.on && TUT.queue && TUT.queue.shift();
+    if (!w) return f0(s, id);
+    const [face, k] = w.split(':'), i = TYPES[by(s, id).type].die.findIndex(f => f.label === face);
+    if (i < 0) { console.error('教學劇本：找不到骰面', id, w); return f0(s, id); }
+    return [i, k === undefined ? null : +k];
+  };
+  const a0 = runAI; runAI = function () { if (TUT.on) { phase = 'ai'; return; } return a0.apply(this, arguments); };
+  const p0 = dpAuto;
+  dpAuto = function (side) {
+    if (!TUT.on) return p0(side);
+    dp.pieces = dp.pieces.filter(p => p.side !== side);
+    for (const [t, q, r] of TUT_ARMY[side].field) dp.pieces.push({ id: 0, side, type: t, q, r, f: zFace(side), rest: false, lordOf: TYPES[t].rank === 'lord' ? side : null });
+    dp.reserve[side] = TUT_ARMY[side].res.slice(); dpSync();
+  };
+  // 角色卡和地形資料：只有解釋它們的那幾步才出現，其他時候滑鼠移過去也不顯示，免得和泡泡混在一起
+  const hov = more => ((tutStep().do || []).find(a => a[0] === 'hover' && !!a[3] === more));
+  tutTipOff = tipHide;
+  tipHide = function () { if (TUT.on && (TUT.doneAt || tutStep().tip !== undefined)) return; tutTipOff(); }; // 正在解釋角色卡：滑鼠移開、按鍵都不要把它收走
+  const w0 = tipWant; tipWant = function (key) {
+    if (TUT.on && TUT.doneAt) return;
+    if (TUT.on) { const h = hov(true); if (!h || TUT.busy || !TUT.shown || !key.startsWith('b') || !key.endsWith(h[1] + ',' + h[2])) return; }
+    return w0.apply(this, arguments);
+  };
+  const g0 = drawTerrainInfo; drawTerrainInfo = function () {
+    if (TUT.on && !tutStep().ti && !hov(false)) { tinfo.hidden = true; return; }
+    return g0.apply(this, arguments);
+  };
+  // 教學途中才載入完的「已儲存骰面」先收著，離開教學時再套用
+  const d0 = setDice; setDice = function (d) { if (TUT.on && !TUT.applying) { TUT.saved.dice = tutPlainDice(d); return; } return d0(d); };
+  // 離開或上一步之後，還在等大字播完的施計不要再動到棋局
+  const s0 = schemeBanner; schemeBanner = function (side, who, name, then) { const e = TUT.epoch; return s0(side, who, name, () => { if (e === TUT.epoch) then(); }); };
+}
+
+// ---- 開始、離開 ----
+function tutStart() {
+  if (online) leaveRoom();
+  TUT.saved = { mode, cfg: { ...CFG }, fac: SGK_SIDE_FAC.slice(), names: NAMES.slice(), dice: tutPlainDice(diceOf()) };
+  clearTimeout(timer);
+  mode = 0; Object.assign(CFG, TUT_CFG, { task: 1 });
+  ['蜀', '魏'].forEach((f, i) => { SGK_SIDE_FAC[i] = NAMES[i] = f; });
+  setDice(tutPlainDice(DEFAULT_DICE));
+  TUT.on = true; TUT.epoch++; TUT.snaps = []; TUT.dice = null;
+  tiCell = null; refKey = '';
+  applyGame('zhan'); reset();
+  $('h1').textContent = $('h1').textContent.replace('斬將', '教學試玩');
+  $('title').hidden = true; $('tutbar').hidden = false; document.body.classList.add('tuton'); scrollTo(0, 0);
+  TUT.tick = setInterval(tutTick, 80);
+  draw(); tutEnter(0);
+}
+function tutQuit() {
+  const s = TUT.saved;
+  tutHide(); clearInterval(TUT.tick); tutStill();
+  TUT.on = false; $('tutbar').hidden = true; document.body.classList.remove('tuton'); tipHide();
+  mode = s.mode; Object.assign(CFG, s.cfg); s.fac.forEach((f, i) => { SGK_SIDE_FAC[i] = f; NAMES[i] = s.names[i]; });
+  setDice(s.dice); refKey = ''; bt = null; tiCell = null;
+  $('title').hidden = false; applyGame(GAME); reset();
+}
+// 停下所有還在播的動畫和計時器
+function tutStill() {
+  TUT.epoch++; clearTimeout(timer); stopFate(); fightLock = null; tglow = null; fx = null;
+  ban.getAnimations().concat(banT.getAnimations()).forEach(a => a.cancel()); ban.style.pointerEvents = 'none';
+}
+
+// ---- 上一步：每一步開始時記下整個局面 ----
+const tutSnap = () => JSON.stringify({ state, dp, group, pend, phase, moved, before, bt, log, placing, tiCell, rest: [...shownRest] });
+function tutRestore(j) {
+  const o = JSON.parse(j);
+  tutStill(); tipHide();
+  ({ state, dp, group, pend, phase, moved, before, bt, log, placing, tiCell } = o);
+  shownRest.clear(); o.rest.forEach(id => shownRest.add(id));
+  tglowTurn = state.winner === null ? state.ply : null; // 不重播回合大字
+  draw();
+}
+
+// ---- 一步一步 ----
+const tutStep = () => TUT_STEPS[TUT.i];
+const tutIdle = () => !glowing() && !fateRun && !$('hitfx').childElementCount && // 攻擊特效淡出後才解釋，免得蓋住數字
+  !(bt && (bt.step === 'rolling' || bt.started && bt.step === 'ready' || bt.step === 'fate' && bt.autoFlip)) &&
+  !ban.getAnimations().some(a => a.playState === 'running') && !(fx && performance.now() - fx.t0 < FX_MS);
+function tutSleep(ms) { const e = TUT.epoch; return new Promise(r => setTimeout(() => { if (TUT.on && e === TUT.epoch) r(); }, ms)); } // 中途離開就永遠不往下走
+async function tutUntilIdle() { while (!tutIdle()) await tutSleep(80); }
+async function tutEnter(i) {
+  tutHide(); TUT.i = i; TUT.doneAt = 0;
+  const card = tutStep().tip; // 下一步要解釋的就是現在這張卡：留著，不要收起來再浮現一次
+  if (card !== undefined && tip.classList.contains('on') && (tipKey === 'tut' + card || new RegExp(`^b${card}(\\D|$)`).test(tipKey))) { tipKey = 'tut' + card; tutTipUp(); } else tutTipOff();
+  drawTerrainInfo(); TUT.busy = true; TUT.shown = false; TUT.scrolled = -1; tutBar();
+  const st = tutStep();
+  await tutUntilIdle();
+  if (st.do && st.do.some(a => a[0] === 'hover')) { tiCell = null; drawTerrainInfo(); } // 滑鼠剛好停在那格也要再動一下才算，不然「上一步」會馬上彈回來
+  TUT.snaps[i] = tutSnap();
+  if (st.pre) { st.pre(); await tutSleep(60); await tutUntilIdle(); }
+  TUT.dice = st.dice || TUT.dice;
+  if (st.watch) { await tutSleep(350); await st.watch(); await tutSleep(350); return tutEnter(i + 1); }
+  if (st.ti) { tiCell = st.ti; drawTerrainInfo(); }
+  tipHide();
+  await tutSleep(120); // 等棋盤縮放、面板收起停下來
+  while (document.getAnimations().some(a => a.playState === 'running' && a.effect && a.effect.target && ['svg', 'hud', 'wins', 'tinfo'].includes(a.effect.target.id))) await tutSleep(60);
+  TUT.busy = false; TUT.shown = true; TUT.t0 = performance.now(); TUT.key = '';
+  tutBar(); tutTick(); // 先更新按鈕（寬度會變），再找泡泡的位置
+}
+const tutGo = () => { if (TUT.i + 1 < TUT_STEPS.length) tutEnter(TUT.i + 1); };
+function tutBack() {
+  let i = TUT.i - 1;
+  while (i > 0 && TUT_STEPS[i].watch) i--; // 敵方行動自己會重播，退到它前面那一步
+  if (TUT.busy || i < 0) return;
+  tutHide(); tutRestore(TUT.snaps[i]); tutEnter(i);
+}
+async function tutNext() {
+  const st = tutStep();
+  if (TUT.busy || !TUT.shown) return;
+  if (!st.do) return tutGo();
+  TUT.busy = true; tutBar();
+  for (const a of st.auto || st.do) { await tutPress(a); await tutSleep(160); if (st.until()) break; }
+  TUT.busy = false; tutTick(); // 做到了，tutTick 會帶到下一步
+}
+function tutTick() {
+  if (!TUT.on || !TUT.shown) return;
+  const st = tutStep();
+  if (st.do && !TUT.busy && st.until() && st.do[0][3] === true && st.do[0][0] === 'hover') { // 角色卡浮現後先讓玩家看一眼，再往下解釋
+    if (!TUT.doneAt) TUT.doneAt = performance.now();
+    if (performance.now() - TUT.doneAt < 900) return;
+  }
+  if (st.do && !TUT.busy && st.until()) { TUT.shown = false; return tutGo(); }
+  if (st.do && st.until()) return; // 電腦代按的動作剛完成
+  if (st.tip !== undefined) { const p = by(view(), st.tip), k = 'tut' + st.tip; if (p && (tipKey !== k || !tip.classList.contains('on'))) { tipHide(); tipKey = k; tipShow(p.type, p.side, tutCell(p.q, p.r).rect, false); tutTipUp(); } }
+  tutPlace(st);
+}
+// 資料卡不要被右下角的按鈕蓋住
+function tutTipUp() { const a = tip.getBoundingClientRect(), b = $('tutbar').getBoundingClientRect(); if (a.right > b.left - 8 && a.bottom > b.top - 8) tip.style.top = Math.max(8, b.top - a.height - 8) + 'px'; }
+function tutBar() {
+  const st = tutStep(), last = TUT.i === TUT_STEPS.length - 1;
+  $('tutbar').querySelector('.pg').textContent = `教學試玩 · ${st.ch} · ${TUT.i + 1}／${TUT_STEPS.length}`;
+  $('tutnext').innerHTML = `下一步<small>${st.do ? '電腦代你按' : st.watch || TUT.busy ? '請稍等' : last ? '完' : '看下一個說明'}</small>`;
+  $('tutnext').disabled = TUT.busy || last; $('tutprev').disabled = TUT.busy || TUT.i === 0;
+  if (TUT.quitAt === undefined) $('tutquit').textContent = '離開';
+}
+$('tutprev').onclick = tutBack;
+$('tutnext').onclick = tutNext;
+$('tutquit').onclick = () => { // 按兩次才離開，免得按錯要從頭來
+  const last = TUT.i === TUT_STEPS.length - 1;
+  if (TUT.quitAt === undefined && !last) { $('tutquit').textContent = '確定離開？'; TUT.quitAt = setTimeout(() => { TUT.quitAt = undefined; $('tutquit').textContent = '離開'; }, 3000); return; }
+  clearTimeout(TUT.quitAt); TUT.quitAt = undefined; tutQuit();
+};
+
+// ---- 位置：指向誰（畫面座標） ----
+const tutK = () => { const m = $('svg').getScreenCTM(); return { k: m.a, X: x => m.e + x * m.a, Y: y => m.f + y * m.a }; };
+const tutBox = (x, y, rx, ry) => ({ left: x - rx, right: x + rx, top: y - ry, bottom: y + ry, width: 2 * rx, height: 2 * ry });
+function tutCell(q, r) { const { k, X, Y } = tutK(), [x, y] = xy(q, r); return { hex: S * k, x: X(x), y: Y(y), rect: tutBox(X(x), Y(y), S * k, H / 2 * k) }; }
+const tutDot = (q, r, dir, d, rad) => { const { k, X, Y } = tutK(), [x, y] = xy(q, r), a = dir * Math.PI / 3, cx = X(x + d * Math.sin(a)), cy = Y(y - d * Math.cos(a)); return { dot: rad * k, x: cx, y: cy, rect: tutBox(cx, cy, rad * k, rad * k) }; };
+function tutTarget(at) {
+  if (!at) return null;
+  const [kind, a, b, c] = at;
+  if (kind === 'cell') return tutCell(a, b);
+  if (kind === 'pc') { const p = by(view(), a); return p && tutCell(p.q, p.r); }
+  if (kind === 'num') { const p = by(view(), a); return p && tutDot(p.q, p.r, (p.f + b) % 6, 33.5, 15); } // 第 b 面的數字（0＝正面）
+  if (kind === 'arrow') { const p = pend && by(view(), group[0]); return p && tutDot(p.q, p.r, a, 54, 14); }
+  const es = [...document.querySelectorAll(a)].filter(e => e.getBoundingClientRect().width); if (!es.length) return null;
+  const rs = es.map(e => e.getBoundingClientRect()), l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top)), R = Math.max(...rs.map(r => r.right)), B = Math.max(...rs.map(r => r.bottom));
+  return { x: (l + R) / 2, y: (t + B) / 2, rect: { left: l, right: R, top: t, bottom: B, width: R - l, height: B - t } };
+}
+function tutHide() { TUT.shown = false; TUT.key = ''; $('tut').hidden = true; }
+// 泡泡放在不蓋住重點的地方：在畫面上逐格試，選「蓋到的東西最少、離目標最近」的位置
+function tutPlace(st) {
+  const T = tutTarget(st.at);
+  if (T && TUT.scrolled !== TUT.i) { // 重點不在畫面內、或被右下角的按鈕蓋住（手機、矮視窗）：先捲過去
+    const b = $('tutbar').getBoundingClientRect(), under = st.at[1] !== '#tutbar .bs' && !st.end && T.rect.right > b.left && T.rect.bottom > b.top && T.rect.height < innerHeight / 2;
+    TUT.scrolled = TUT.i;
+    if (T.rect.top < 0 || T.rect.bottom > innerHeight && T.rect.height < innerHeight || T.y > innerHeight - 60 || under) { scrollBy(0, Math.min(T.rect.top - 20, T.rect.top + T.rect.height / 2 - innerHeight * .45)); return tutPlace(st); }
+  }
+  const key = [TUT.i, innerWidth, innerHeight, T && [T.x, T.y, T.rect.width, T.rect.height].map(Math.round), bt && $('fight').offsetWidth, tip.classList.contains('on')].join();
+  if (key === TUT.key) return;
+  TUT.key = key;
+  const o = $('tut'), txt = $('tuttxt'), W = innerWidth, Hh = innerHeight; o.hidden = false;
+  txt.innerHTML = st.t + (st.end ? '' : st.do ? `<div class="nx do">照著發光的地方做，或按「下一步」由電腦代按</div>` : `<div class="nx">按任何鍵或點一下畫面，繼續 ▶</div>`);
+  const w = txt.offsetWidth, h = txt.offsetHeight;
+  // 不要蓋到：重點本身、可以按的地方、戰鬥面板、棋子資料、三個按鈕；棋子和地形資料盡量避開
+  const hard = [], soft = [], add = (l, e) => { const r = e && !e.hidden && e.getBoundingClientRect(); if (r && r.width) l.push(r); };
+  if (T) hard.push(T.rect);
+  for (const a of st.do || []) for (const at of [tutAt(a), tutDrop(a)]) { const x = tutTarget(at); if (x) hard.push(x.rect); }
+  if (bt) { add(hard, $('fight')); document.querySelectorAll('#fight .fc:not(.hide)').forEach(e => add(hard, e)); }
+  if (tip.classList.contains('on')) add(hard, tip);
+  if (!schemeBtn.hidden) add(hard, schemeBtn);
+  add(hard, $('tutbar'));
+  if (state) for (const p of view().pieces) soft.push(tutCell(p.q, p.r).rect);
+  if (group.length && phase === 'move' && !pend) for (const [q, r] of destCells()) soft.push(tutCell(q, r).rect); // 發亮的格子
+  add(soft, tinfo); add(soft, $('hud')); add(soft, $('wins')); add(soft, deckBox);
+  const tx = T ? T.x : W / 2, ty = T ? T.y : Hh / 2, ov = (x, y, r, g) => Math.max(0, Math.min(x + w + g, r.right) - Math.max(x - g, r.left)) * Math.max(0, Math.min(y + h + g, r.bottom) - Math.max(y - g, r.top));
+  let best = null, bc = Infinity;
+  for (let y = 10; y <= Math.max(10, Hh - h - 10); y += 12) for (let x = 10; x <= Math.max(10, W - w - 10); x += 12) {
+    const r = T ? T.rect : tutBox(tx, ty, 0, 0);
+    const dx = Math.max(r.left - (x + w), x - r.right, 0), dy = Math.max(r.top - (y + h), y - r.bottom, 0);
+    let c = T ? Math.hypot(dx, dy) + .15 * Math.hypot(x + w / 2 - tx, y + h / 2 - ty) : Math.hypot(x + w / 2 - tx, y + h / 2 - ty);
+    if (T && Math.hypot(dx, dy) < 22) c += 400;
+    for (const b of hard) { const a = ov(x, y, b, 8); if (a) c += 700 + a * .08; }
+    for (const b of soft) c += ov(x, y, b, 0) * .022;
+    if (c < bc) { bc = c; best = [x, y]; }
+  }
+  const [bx, by_] = best, cx = bx + w / 2, cy = by_ + h / 2;
+  txt.style.left = bx + 'px'; txt.style.top = by_ + 'px';
+  // 尖端：格子指到棋子裡面一點，其他指到框邊
+  let tipx = null, tipy;
+  if (T) {
+    if (T.hex || T.dot) { const d = Math.hypot(cx - tx, cy - ty) || 1, rr = T.hex ? T.hex * .5 : T.dot * .8; tipx = tx + (cx - tx) / d * rr; tipy = ty + (cy - ty) / d * rr; }
+    else { const r = T.rect, ix = Math.min(6, r.width / 2), iy = Math.min(6, r.height / 2); tipx = Math.max(r.left + ix, Math.min(r.right - ix, cx)); tipy = Math.max(r.top + iy, Math.min(r.bottom - iy, cy)); }
+  }
+  const p = $('tutbub').querySelector('path');
+  p.setAttribute('d', tutBubble(bx, by_, w, h, tipx, tipy));
+  $('tutbub').style.transformOrigin = tipx === null ? `${cx}px ${cy}px` : `${tipx}px ${tipy}px`; // 呼吸縮放時尖端不動
+  // 發光框
+  const ring = $('tutring'), marks = st.do ? st.do.flatMap(a => [tutTarget(tutAt(a)), tutTarget(tutDrop(a))]).filter(Boolean) : T ? [T] : [];
+  ring.innerHTML = '';
+  for (const m of st.at && st.at[0] === 'board' ? [] : marks) {
+    if (m.hex) el('polygon', { points: [0, 60, 120, 180, 240, 300].map(a => `${m.x + (m.hex + 2) * Math.cos(a * Math.PI / 180)},${m.y + (m.hex + 2) * Math.sin(a * Math.PI / 180)}`).join(' ') }, ring);
+    else if (m.dot) el('circle', { cx: m.x, cy: m.y, r: m.dot + 3, style: 'stroke-width:4' }, ring);
+    else el('rect', { x: m.rect.left - 4, y: m.rect.top - 4, width: m.rect.width + 8, height: m.rect.height + 8, rx: 7, style: 'stroke-width:4' }, ring);
+  }
+}
+// 漫畫對話泡泡：圓角框，尖角從最靠近目標的那一邊伸出去
+function tutBubble(x, y, w, h, tx, ty) {
+  const r = 20, X = x + w, Y = y + h, b = 13; // b＝尖角底的一半
+  let side = null;
+  if (tx !== null) { const d = { t: y - ty, b: ty - Y, l: x - tx, r: tx - X }; side = Object.keys(d).reduce((m, k) => d[k] > d[m] ? k : m); if (d[side] < 2) side = null; }
+  const mx = Math.max(x + r + b, Math.min(X - r - b, tx)), my = Math.max(y + r + b, Math.min(Y - r - b, ty)), tail = (a, c) => `L${a}L${tx} ${ty}L${c}`;
+  return `M${x + r} ${y}` + (side === 't' ? tail(`${mx - b} ${y}`, `${mx + b} ${y}`) : '') + `L${X - r} ${y}Q${X} ${y} ${X} ${y + r}` +
+    (side === 'r' ? tail(`${X} ${my - b}`, `${X} ${my + b}`) : '') + `L${X} ${Y - r}Q${X} ${Y} ${X - r} ${Y}` +
+    (side === 'b' ? tail(`${mx + b} ${Y}`, `${mx - b} ${Y}`) : '') + `L${x + r} ${Y}Q${x} ${Y} ${x} ${Y - r}` +
+    (side === 'l' ? tail(`${x} ${my + b}`, `${x} ${my - b}`) : '') + `L${x} ${y + r}Q${x} ${y} ${x + r} ${y}Z`;
+}
+
+// ---- 動作：cell 點格／cell2 連點兩下格子／arrow 點箭頭／arrow2 連點兩下箭頭／right 右鍵／hover 滑鼠停著／btn 按鈕／deck 牌庫的卡（後面兩個數字＝指定放的格子）／turn 佈兵時點棋子／drag 把卡拖到後備 ----
+const tutDrop = a => a[0] === 'deck' ? ['cell', a[2], a[3]] : a[0] === 'drag' ? ['sel', '#resbox'] : null; // 拖卡的終點，也要發光
+const tutAt = a => a[0] === 'arrow' || a[0] === 'arrow2' ? ['arrow', a[1]] : a[0] === 'btn' ? ['sel', a[1]] : a[0] === 'deck' || a[0] === 'drag' ? ['sel', `.dcard[data-t="${a[1]}"]`] : a[0] === 'right' ? ['cell', a[1], a[2]] : ['cell', a[1], a[2]];
+async function tutCursor(T, clicks = 1) { // 代按的游標滑過去，點一下
+  if (!T) return;
+  const c = $('tutcur'), to = `translate(${T.x}px,${T.y}px)`;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return tutSleep(60);
+  c.animate([{ opacity: 1, transform: TUT.cur || `translate(${innerWidth - 90}px,${innerHeight - 50}px)` }, { opacity: 1, transform: to }], { duration: 480, easing: 'ease-in-out', fill: 'forwards' });
+  TUT.cur = to; await tutSleep(520);
+  for (let i = 0; i < clicks; i++) { c.animate([{ transform: to + ' scale(1)' }, { transform: to + ' scale(.75)' }, { transform: to + ' scale(1)' }], { duration: 150 }); await tutSleep(170); }
+  c.animate([{ opacity: 1, transform: to }, { opacity: 0, transform: to }], { duration: 300, fill: 'forwards' });
+}
+async function tutPress(a) {
+  const [k, x, y] = a, T = tutTarget(tutAt(a));
+  if (k === 'drag') { await tutCursor(T); await tutCursor(tutTarget(['sel', '#resbox'])); dp.reserve[dp.side].push(x); dpSync(); return draw(); }
+  await tutCursor(T, k.endsWith('2') ? 2 : 1);
+  if (k === 'cell') clickCell(x, y);
+  if (k === 'cell2') { if (!pend) clickCell(x, y); if (pend) confirmMove(); }
+  if (k === 'arrow') { pend.f = x; draw(); }
+  if (k === 'arrow2') { pend.f = x; confirmMove(); }
+  if (k === 'right') cancelAll();
+  if (k === 'hover') { tiCell = [x, y]; drawTerrainInfo(); const p = at(state, x, y); if (p && a[3]) { tipHide(); tipKey = 'b' + p.id; tipShow(p.type, p.side, T.rect, false); } }
+  if (k === 'btn') { const e = document.querySelector(x); if (e) e.click(); }
+  if (k === 'deck') { dpPut(0, x, a[2], a[3]); draw(); }
+  if (k === 'turn') { const p = dp.pieces.find(o => o.q === x && o.r === y); if (p) { p.f = (p.f + 1) % 6; dpSync(); draw(); } }
+}
+
+// ---- 攔下教學以外的操作（只攔真人的滑鼠和鍵盤；電腦代按直接呼叫遊戲的函式） ----
+function tutArrowAt(x, y) { // 滑鼠在哪個面向箭頭上
+  if (!pend || group.length !== 1) return -1;
+  for (let d = 0; d < 6; d++) { const T = tutTarget(['arrow', d]); if (T && Math.hypot(T.x - x, T.y - y) <= T.dot) return d; }
+  return -1;
+}
+function tutAllowed(e, st) {
+  const onSvg = !!e.target.closest('#svg'), c = onSvg && cellAt(e.clientX, e.clientY), arrow = onSvg ? tutArrowAt(e.clientX, e.clientY) : -1;
+  return st.do.some(a => {
+    const [k, x, y] = a;
+    if (e.type === 'contextmenu') return k === 'right' && onSvg;
+    if (e.button > 0) return k === 'right' && onSvg; // 右鍵的 pointerdown
+    if (k === 'cell' || k === 'cell2' || k === 'turn') return arrow < 0 && c && c[0] === x && c[1] === y;
+    if (k === 'arrow' || k === 'arrow2') return arrow === x;
+    if (k === 'btn' || k === 'deck' || k === 'drag') { const sel = tutAt(a)[1], l = e.target.closest('label'); return !!e.target.closest(sel) || !!(l && l.querySelector(sel)); }
+    return false;
+  });
+}
+function tutGate(e) {
+  if (!TUT.on || !e.isTrusted || !e.target.closest || e.target.closest('#tutbar, .av')) return;
+  const st = tutStep(), stop = () => { e.stopImmediatePropagation(); e.preventDefault(); };
+  if (TUT.busy || !TUT.shown) return stop();
+  if (!st.do) {
+    stop();
+    if (e.type === 'click' && performance.now() - TUT.t0 > 350) { if (window.sfx) sfx('click'); tutGo(); }
+    return;
+  }
+  if (st.until()) return stop(); // 這一步剛做到，還沒跳到下一步：多按的不算
+  if (tutAllowed(e, st)) return;
+  stop();
+  const h = st.do.find(a => a[0] === 'hover'), hc = h && e.type === 'click' && e.target.closest('#svg') && cellAt(e.clientX, e.clientY);
+  if (hc && hc[0] === h[1] && hc[1] === h[2]) { tutNext(); return; } // 手機沒有滑鼠可以停著：點一下也算
+  if (e.type === 'click') tutDeny();
+}
+function tutDeny() { // 做錯了：泡泡搖一搖
+  if (performance.now() - (TUT.denyAt || 0) < 150) return; // 拖完放開時瀏覽器會多送一次 click，不要搖兩次
+  TUT.denyAt = performance.now();
+  if (window.sfx) sfx('deny');
+  $('tuttxt').parentNode.animate([0, -7, 7, -4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 });
+}
+// 佈兵的拖放只有放在指定的地方才算，其他位置沒有效果，後面的說明才對得上
+addEventListener('pointerup', e => {
+  if (!TUT.on || !e.isTrusted || !drag) return;
+  const d = drag, a = (tutStep().do || [])[0] || [], c = cellAt(e.clientX, e.clientY), lord = TYPES[d.t].rank === 'lord';
+  if (!TUT.busy && TUT.shown) {
+    if (a[0] === 'turn' && !d.moved) return; // 點一下＝轉向
+    if (a[0] === 'drag' && d.moved && overRes(e.clientX, e.clientY)) return;
+    if (a[0] === 'deck' && d.moved && c && (lord || c[0] === a[2] && c[1] === a[3])) return; // 主公放哪裡都會吸到主位
+  }
+  e.stopImmediatePropagation();
+  if (d.ghost) d.ghost.remove();
+  drag = null; resBox.classList.remove('hot');
+  if (a[0] === 'deck' && !d.moved && !TUT.busy && TUT.shown) { dpPut(0, d.t, a[2], a[3]); return draw(); } // 點一下卡片：自動放到指定的格子
+  tutDeny();
+}, true);
+for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu']) addEventListener(t, tutGate, true);
+addEventListener('pointermove', e => { if (TUT.on && e.isTrusted && (TUT.busy || !TUT.shown || tutStep().tip !== undefined || tutStep().ti)) e.stopImmediatePropagation(); }, true); // 正在解釋資料卡時，滑鼠移動不要換掉它
+addEventListener('keydown', e => {
+  if (!TUT.on || !e.isTrusted || e.ctrlKey || e.metaKey || e.altKey || ['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock', 'Escape'].includes(e.key) || /^F\d+$/.test(e.key)) return;
+  if (e.target.closest && e.target.closest('#tutbar, .av') && [' ', 'Enter'].includes(e.key)) return; // 用鍵盤按那三個按鈕
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (!e.repeat && TUT.shown && !TUT.busy && !tutStep().do) { if (window.sfx) sfx('click'); tutGo(); }
+}, true);
+
+// ==== 劇本 ====
+const TUT_ARMY = [
+  { field: [['liubei', 2, 2], ['zu', 1, 2], ['gong', 2, 1], ['qi', 4, 0], ['zhaoyun', 3, 1], ['zhuge', 1, 3]], res: ['guanyu', 'zu', 'zu', 'zu', 'zu', 'gong', 'gong'] },
+  { field: [['caocao', -2, -2], ['dianwei', -2, -1], ['xuchu', -3, -1], ['simayi', -1, -3], ['zu', -1, -2], ['gong', 0, -4], ['qi', -4, 0]], res: ['zu', 'zu', 'zu', 'zu', 'zu'] },
+];
+// 棋子編號（出陣時照上面的順序編）
+const [T_BEI, T_BU, T_GONG, T_QI, T_YUN, T_LIANG, T_CAO, T_WEI, T_CHU, T_YI, T_RBU, T_RGONG, T_RQI, T_RBU2, T_YU] = Array.from({ length: 15 }, (_, i) => i);
+// 敵方走一步（棋子, 到哪格, 面向），要打就接著開戰
+async function tutFoe(id, q, r, f, dids) {
+  phase = 'ai'; group = [id]; draw(); await tutSleep(450);
+  state = applyMove(state, [{ id, q, r, f }]); draw(); await tutSleep(900);
+  if (dids) { phase = 'battle'; openBattle(id, dids); } else finishQuiet();
+  await tutSleep(100); await tutUntilIdle();
+}
+async function tutEdict() { // 曹操施計，和電腦施計的流程一樣
+  state = castEdict(state, T_CAO); log.push(`${state.ply}. ${NAMES[1]}方曹操施計：挾天子${schemeNote('挾天子')}`); draw();
+  await new Promise(r => schemeBanner(1, '曹操', '挾天子', r));
+  passAction(false); startTurn(); await tutSleep(100); await tutUntilIdle();
+}
+// 快轉到第六回合：重新擺好雙方位置
+function tutScene2() {
+  const P = (id, side, type, q, r, f) => ({ id, side, type, q, r, f, rest: false, lordOf: TYPES[type].rank === 'lord' ? side : null });
+  state = { ...state, turn: 0, ply: 11, acts: 2, winner: null, how: '', forms: [], morale: [9, 3], decks: freshDecks(), nextId: T_YU, pieces: [
+    P(T_BEI, 0, 'liubei', 2, 1, 5), P(T_BU, 0, 'zu', 1, 1, 0), P(T_GONG, 0, 'gong', 0, 2, 0), P(T_QI, 0, 'qi', 1, -2, 3), P(T_YUN, 0, 'zhaoyun', 2, 2, 0), P(T_LIANG, 0, 'zhuge', 1, 2, 5),
+    P(T_CAO, 1, 'caocao', -2, -2, 2), P(T_WEI, 1, 'dianwei', -2, 1, 2), P(T_CHU, 1, 'xuchu', 4, -1, 3), P(T_YI, 1, 'simayi', -2, -1, 2), P(T_RBU, 1, 'zu', 1, -1, 3), P(T_RGONG, 1, 'gong', 0, -1, 3), P(T_RBU2, 1, 'zu', -4, 4, 1)] };
+  tglowTurn = undefined; tiCell = null; startTurn();
+}
+const tutPos = (id, q, r) => { const p = by(state, id); return !!p && p.q === q && p.r === r; };
+const tutSel = (...ids) => group.length === ids.length && ids.every(id => group.includes(id));
+const tutPend = (q, r) => { const p = pend && by(view(), group[0]); return !!p && p.q === q && p.r === r; };
+const TUT_STEPS = [];
+{
+  let ch = '';
+  const say = (t, at, more) => TUT_STEPS.push({ ch, t, at, ...more });
+  const act = (t, act1, until, more) => TUT_STEPS.push({ ch, t, at: tutAt(act1), do: [act1], until, ...more });
+  const watch = f => TUT_STEPS.push({ ch, watch: f });
+  const card = id => `#fight .cd[data-f="${id}"]`;
+  const roll = (t, dice, more) => act(t, ['btn', '#fight .roll'], () => !!bt && ['fate', 'result'].includes(bt.step), { dice, ...more });
+  const cont = t => act(t, ['btn', '#cont'], () => !bt);
+
+  ch = '佈兵';
+  say('歡迎來到<b>六合案兵</b>！我會一步一步帶你下完一場。<br>看完說明，按任何鍵或點一下畫面，就會繼續。');
+  say('這三個按鈕隨時可以用：<br><b>上一步</b>：退回去再看一次<br><b>離開</b>：回到選單<br><b>下一步</b>：不想自己按，就由電腦代你按', ['sel', '#tutbar .bs']);
+  say('開戰前要先<b>佈兵</b>。這裡是你手上的棋子，分成主公、軍師、武將、士兵四類。', ['sel', '#deckbox']);
+  say('先選勢力。三個勢力的角色不同，士兵都一樣。這次我們用<b>蜀</b>。', ['sel', '#deckbox [data-fac]']);
+  say('每隻棋都有 <b>COST</b>。上場的加上後備的，一共不能超過 <b>50</b>；同時在場最多 <b>7</b> 隻。', ['sel', '#deckbox h4']);
+  act('<b>主公</b>一定要上場。把<b>「備」</b>這張卡拖到發光的主位（點一下卡片，也會自動放好）。', ['deck', 'liubei', 2, 2], () => dpLord(0));
+  say('主公固定站在<b>「主」</b>位。他被斬殺或招降，你就輸了，要保護好！', ['cell', 2, 2]);
+  act('再放一隻<b>步兵</b>：把這張卡拖到<b>發光的格子</b>（點一下卡片，也會自動放好）。<br>正式開局時，藍色的格子都可以放。', ['deck', 'zu', 1, 2], () => dp.pieces.some(p => p.type === 'zu'));
+  act('點一下放好的棋子，它會<b>向右轉</b>。黑色數字那一面是正面。<br>正式開局時想收回，把它拖回牌庫就可以。', ['turn', 1, 2], () => dp.pieces.some(p => p.type === 'zu' && p.f !== zFace(0)));
+  act('不上場的可以做<b>後備</b>，開戰後再叫上來。把「步」的卡<b>拖到下面的「後援增兵」框</b>。', ['drag', 'zu'], () => dp.reserve[0].length > 0);
+  act('其餘的交給電腦，按<b>「自動佈兵」</b>。', ['btn', '#dauto'], () => dpUsed(0, 'zhaoyun') > 0);
+  say('排好了：主公劉備、軍師諸葛亮、武將趙雲，還有步、弓、騎。<br>這次只上 6 隻，特地<b>留一個空位</b>，等一下叫後備上場。', ['cell', 2, 1]);
+  act('準備好了，按<b>「出陣！」</b>', ['btn', '#dgo'], () => !dp && !state.deploy);
+
+  ch = '認識畫面';
+  say('你是<b>藍色</b>的蜀，電腦是<b>紅色</b>的魏。輪到誰，誰的框就會亮起來。', ['sel', '#hud .hc:nth-child(1) .hb']);
+  say('<b>士氣</b>是你的資源，用來叫後備上場、施展計謀。<br>怎樣得到：骰子擲到「士氣」、己方棋子陣亡、回合開始時佔著據點。', ['sel', '#hud .hc:nth-child(1) .inf > div:nth-child(1)']);
+  say('<b>剩餘行動</b>＝這回合還能動幾次。一隻棋移動，再加上出手，合起來算 1 次。每隻棋一回合只能動一次。', ['sel', '#hud .hc:nth-child(1) .inf > div:nth-child(2)']);
+  say('平常每回合有 2 次行動，為什麼現在只有 <b>1</b> 次？<br>因為藍方先走，已經佔了便宜，所以<b>藍方第一回合少一次</b>，這樣才公平。', ['sel', '#hud .hc:nth-child(1) .inf > div:nth-child(2)']);
+  say('行動用完，會自動換對方。還有行動但不想動，就按<b>「結束回合」</b>。', ['sel', '#hend']);
+  say('這是你的<b>後備</b>。括號裡是叫他上場要花的士氣。', ['sel', '#hud .hc:nth-child(1) .res']);
+  say('<b>怎樣才算贏</b>：<br>1. 斬殺或招降敵方主公，馬上勝。<br>2. 滿 15 回合，佔據點多的一方勝。<br>3. 據點一樣多，就比剩下的棋子。<br>右邊的色條顯示現在誰領先。', ['sel', '#wins .hd, #wins .bar']);
+  say('這裡可以調音樂大小，和開關音效。', ['sel', '.toprow .av']);
+
+  ch = '看懂棋子';
+  say('來看棋子。中間的大字是角色，下面黃色的<b>「主」</b>代表他是主公。', ['pc', T_BEI]);
+  say('<b>黑色</b>這一面是<b>正面</b>，棋子就是面向這邊。裡面的小箭頭也指著正面。', ['num', T_BEI, 0]);
+  say('數字是<b>「攻／守」</b>。這面 3/3：向這邊出手，攻是 3；這邊被打，守是 3。', ['num', T_BEI, 0]);
+  say('每一面的數字都不同。劉備的<b>背面</b>只有 1/2，比正面弱很多。所以<b>面向哪裡</b>非常重要！', ['num', T_BEI, 3]);
+  say('右下角的小圓圈是<b>兵種</b>。這隻是「弓」，騎兵會寫「騎」，沒有圓圈的就是步行。', ['pc', T_GONG]);
+  act('想看詳細資料，把滑鼠<b>停在棋子上半秒</b>（正式對局時，每隻棋都可以看）。試試看劉備。', ['hover', 2, 2, true], () => tip.classList.contains('on') && tipKey.startsWith('b' + T_BEI));
+  say('這就是<b>資料卡</b>。第一行是全名、職階、兵種、一次走幾格，和 COST。', ['sel', '#ptip h5'], { tip: T_BEI });
+  say('<b>本能</b>是這個角色獨有的能力。有些會自動生效，有些要自己發動。<br>劉備的<b>仁德</b>會自動生效。', ['sel', '#ptip h5 + .mut'], { tip: T_BEI });
+  say('每個角色都有自己的<b>六面骰</b>，戰鬥時擲一次：<br><b>+數字</b>：這次攻和守都加<br><b>士氣</b>：得到士氣<br><b>說</b>：打贏可以招降對方<br><b>黃框的名字</b>：翻一張命運卡', ['sel', '#ptip .faces'], { tip: T_BEI });
+  say('<b>命運卡</b>每人三張，有好也有壞，翻到哪一張看天意。士兵沒有命運卡。', ['sel', '#ptip .fcs'], { tip: T_BEI });
+
+  ch = '移動';
+  act('開始行動！點一下你的<b>騎兵</b>。', ['cell', 4, 0], () => tutSel(T_QI));
+  say('<b>發亮的格子</b>就是它走得到的地方。<br>騎兵一次走 <b>3</b> 格，步兵和弓兵 <b>1</b> 格，主公和軍師 <b>2</b> 格，武將 2 至 4 格。', ['cell', 3, 0]);
+  act('點這一格，<b>預覽</b>走過去的樣子。這時還沒有真的走。', ['cell', 2, 0], () => tutPend(2, 0));
+  act('棋子四周出現六個<b>箭頭</b>，用來選面向。<b>點一下</b>右上這個箭頭看看。', ['arrow', 1], () => !!pend && pend.f === 1);
+  act('改變主意了？在棋盤上按<b>滑鼠右鍵</b>，就會取消，棋子回到原位。', ['right', 2, 0], () => !group.length && !pend);
+  act('再來一次。點<b>騎兵</b>。', ['cell', 4, 0], () => tutSel(T_QI));
+  act('這次走遠一點，點這一格。', ['cell', 1, 0], () => tutPend(1, 0));
+  act('面向敵人那邊：在這個箭頭<b>連點兩下</b>，就是選好面向，並且<b>確定移動</b>。<br>連點兩下目的地的格子也可以確定。', ['arrow2', 5], () => state.ply === 2);
+  say('旁邊沒有敵人，移動就完成了。你的 1 次行動用完，自動換<b>紅方</b>。<br>從現在起，雙方每回合都有 <b>2</b> 次行動。', ['sel', '#hud .hc:nth-child(2) .hb']);
+  watch(async () => { await tutFoe(T_RQI, -1, -1, 2); await tutFoe(T_RBU, 0, -2, 2); });
+
+  ch = '陣';
+  say('又到你了。先學<b>「陣」</b>：2 至 3 隻<b>相連、面向相同</b>的棋可以一起走，只算 1 次行動。<br>騎兵和騎馬的武將不能組陣。', ['pc', T_BU]);
+  act('先點<b>步兵</b>。', ['cell', 1, 2], () => tutSel(T_BU));
+  act('再點旁邊的<b>弓兵</b>，他們就組成陣了。', ['cell', 2, 1], () => tutSel(T_BU, T_GONG));
+  say('白色外框就是陣。兩隻棋之間的<b>夾角</b>會互相掩護，朝著夾角的那幾面<b>守 +1</b>，變成綠色數字。<br>三隻組陣時，夾角兩旁都有隊友的那一面會 +2。', ['num', T_BU, 1]);
+  act('陣會保持原來的面向，所以沒有箭頭。在目的地<b>連點兩下</b>，一起向上走 1 格。', ['cell2', 2, 0], () => state.acts === 1 && tutPos(T_GONG, 2, 0));
+  say('走完以後，陣會一直維持，直到有成員<b>自己移動、轉向或離開</b>。', ['pc', T_GONG]);
+
+  ch = '地形';
+  act('再來看地形。把滑鼠移到這格<b>林</b>上面。', ['hover', 2, -1], () => !!tiCell && terr(...tiCell) === 'forest');
+  say('棋盤左下方會顯示這種地形的效果。正式對局時，隨時可以這樣查。', ['sel', '#tinfo > .on'], { ti: [2, -1] });
+  say('<b>林</b>：走進去就要停下。<br>站在林裡，只有主攻的敵人打得到你，一起夾擊的打不到。<br>騎兵從林出發，只能走 1 格。', ['cell', 2, -1], { ti: [2, -1] });
+  say('<b>山</b>：走上去就要停下。<br>站在山上，每一面都<b>守 +1</b>；弓兵從山上射山下，可以射到 3 格。', ['cell', 3, -3], { ti: [3, -3] });
+  say('<b>河</b>：走進去就要停下。<br>從河裡出發，只能走 1 格。', ['cell', 0, 0], { ti: [0, 0] });
+  say('<b>據點</b>：它也算山。<br>要有己方棋子<b>站在上面</b>才算佔領，每次輪到你時士氣 +1；滿 15 回合時，佔得多的一方勝。離開就不算了。', ['cell', 4, -4], { ti: [4, -4] });
+  act('還有 1 次行動。讓騎兵躲進林裡：點<b>騎兵</b>。', ['cell', 1, 0], () => tutSel(T_QI));
+  act('點這格<b>林</b>。', ['cell', 2, -2], () => tutPend(2, -2));
+  act('在這個箭頭<b>連點兩下</b>，確定。', ['arrow2', 5], () => state.ply === 4);
+  watch(() => tutFoe(T_RQI, 1, 0, 2, [T_BU, T_GONG]));
+
+  ch = '防守';
+  say('敵方騎兵攻過來了！紅色是<b>攻方</b>。<br>出手的棋會<b>同時攻擊所有相鄰的敵人</b>，所以你的步兵和弓兵都要應戰。', ['sel', card(T_RQI)]);
+  say('<b>戰鬥規則</b>：每隻棋各擲一次骰，用<b>對著對方的那一面</b>，加上骰子來比。<br><b>攻大過守</b>就打倒對方；一樣大就是守住。<br>守方也會同時<b>還擊</b>，用自己的攻比對方的守。', ['pc', T_RQI]);
+  roll('守方也要自己擲。按<b>「擲骰」</b>。', { [T_RQI]: '士氣1', [T_BU]: '+1', [T_GONG]: '+2' });
+  say('弓兵守 1，骰子 +2，陣的夾角 +1，一共 <b>4</b>；騎兵攻 3，打不進來。<br>弓兵還擊：攻 2 加骰子 2，一共 <b>4</b>，大過騎兵的守 3，<b>反殺！</b>', ['sel', card(T_GONG) + ' .res']);
+  cont('騎兵衝動出手，反而陣亡了。按<b>「繼續」</b>。');
+  say('紅方失了一子，<b>士氣反而增加</b>：士兵 +2、武將 +3、軍師 +4。<br>落後的一方，總有機會反撲。', ['sel', '#hud .hc:nth-child(2) .inf > div:nth-child(1)']);
+  watch(() => tutFoe(T_RBU, 0, -1, 2));
+  say('雙方繼續推進。為了不用走太多路，我們<b>快轉到第六回合</b>。');
+
+  ch = '攻擊與夾擊';
+  say('敵方步兵就在這裡，你的騎兵已經繞到它<b>背後</b>。現在用步兵正面進攻。', ['pc', T_RBU], { pre: tutScene2 });
+  act('點<b>步兵</b>。', ['cell', 1, 1], () => tutSel(T_BU));
+  act('走到敵人旁邊。', ['cell', 1, 0], () => tutPend(1, 0));
+  act('正面要對著敵人。在這個箭頭<b>連點兩下</b>。', ['arrow2', 0], () => phase === 'attack');
+  say('敵人身上浮現<b>「戰」</b>，代表可以出手。<br>你的步兵上面是<b>「不戰」</b>：點它就只移動，不打。<br>這時按<b>右鍵</b>，還可以收回這次移動。', ['cell', 1, 0]);
+  act('我們要打！點有<b>「戰」</b>字的敵人。', ['cell', 1, -1], () => !!bt);
+  say('擲骰之前，這裡會先算好<b>勝算</b>：打倒對方的機會，和自己被反殺的機會。<br>覺得不划算，可以按「不打了」。', ['sel', card(T_RBU) + ' .inf']);
+  act('<b>夾擊</b>：和敵人相鄰、沒在休息的隊友，可以一起出手。<b>勾選騎兵</b>，看看擊敗機會怎樣變。', ['btn', `#fight .as[data-id="${T_QI}"]`], () => !!bt && bt.aids.includes(T_QI));
+  roll('機會高了很多！按<b>「擲骰」</b>。', { [T_BU]: '+1', [T_QI]: '+0', [T_RBU]: '+1' });
+  say('步兵打正面：攻 3 對守 3，<b>一樣大，打不倒</b>。<br>騎兵打背面：攻 3 對守 1，<b>打倒！</b><br>夾擊時，只要有一隻打贏就行。背面的攻是 0，連還擊也不能。', ['sel', card(T_RBU) + ' .inf']);
+  cont('按<b>「繼續」</b>。');
+  say('出手過的棋，下一回合要<b>休息</b>，邊框會變淡，不能動，但仍然可以防守和還擊。<br>只移動、不出手，就不用休息。', ['pc', T_BU]);
+
+  ch = '弓兵';
+  act('第二次行動，用<b>弓兵</b>。點它。', ['cell', 0, 2], () => tutSel(T_GONG));
+  act('向前走 1 格。', ['cell', 0, 1], () => tutPend(0, 1));
+  act('面向上方，<b>連點兩下</b>確定。', ['arrow2', 0], () => phase === 'attack');
+  say('弓兵不用貼身。他可以向<b>正面、左前、右前</b>三個方向<b>直線</b>射 1 至 2 格，自己人不會擋箭。<br>每條線只射得到最近的一隻。左前方的典韋也在射程內，所以也有「戰」字。', ['cell', 0, -1]);
+  act('點這隻敵人，放箭！', ['cell', 0, -1], () => !!bt);
+  roll('按<b>「擲骰」</b>。', { [T_GONG]: '士氣1', [T_RGONG]: '士氣1' });
+  say('攻 2 對守 1，射中！隔 2 格射擊，<b>對方不能還擊</b>；貼身射就會被還擊。<br>擲到「士氣1」，所以你的士氣也 +1。', ['sel', card(T_RGONG) + ' .res']);
+  cont('按<b>「繼續」</b>，換敵方行動。');
+
+  ch = '本能與命運卡';
+  watch(tutEdict);
+  say('曹操發動了本能<b>「挾天子令諸侯」</b>，每局一次：你的士兵下一回合不能移動、不能出手。<br>名字上方的小紫字就是狀態：<b>「鎖」</b>不能移動，<b>「禁」</b>不能出手。', ['pc', T_BU]);
+  watch(() => tutFoe(T_CHU, 3, 0, 4, [T_BEI]));
+  say('許褚從林裡殺出來，要打<b>劉備</b>！但旁邊的趙雲有本能<b>「護主」</b>：自動和主公<b>交換位置</b>，替他應戰。<br>魏的典韋、吳的周泰也會護主。', ['sel', card(T_YUN)]);
+  roll('按<b>「擲骰」</b>，看趙雲擋不擋得住。', { [T_CHU]: '+2', [T_YUN]: '雲:0' });
+  act('擲到自己的名字<b>「雲」</b>，天命降臨！按<b>「翻開命運卡」</b>。', ['btn', '#fight .flip'], () => !!bt && bt.step === 'result');
+  say('<b>單騎救主</b>：「避」，這次不會陣亡，士氣再 +2。<br>許褚的本能是主動攻擊必定打中，但<b>「避」比任何攻擊都優先</b>！', ['sel', `#fight .fc[data-o="${T_YUN}"]`]);
+  cont('好險！按<b>「繼續」</b>。');
+
+  ch = '後備與計謀';
+  say('你的士兵有些要休息，而且全部被鎖住。不過主公、軍師、武將還可以動，也可以<b>叫後備上場</b>。', ['pc', T_GONG]);
+  act('你有 12 士氣。叫後備的<b>關羽</b>上場，要花 8。<br>每回合最多叫一隻，<b>不算行動</b>。', ['btn', '#hud .res button[data-t="guanyu"]'], () => placing === 'guanyu');
+  act('後備只能放在<b>己方後排</b>發亮的格子。點這一格。', ['cell', 0, 3], () => tutPos(T_YU, 0, 3));
+  say('關羽來了！剛上場的棋，這回合要先休息，下回合就能動。', ['pc', T_YU]);
+  act('輪到<b>軍師</b>表演。點<b>諸葛亮</b>。', ['cell', 1, 2], () => tutSel(T_LIANG));
+  say('士氣足夠時，旁邊會出現紫色的<b>計謀按鈕</b>，寫明要花多少士氣。施計也算 1 次行動。<br><b>八陣</b>：2 格內的己方棋，到你下回合開始前都不會陣亡。', ['sel', '#scheme']);
+  act('敵將典韋已經逼近。按下按鈕，施展<b>八陣</b>！', ['btn', '#scheme'], () => state.acts === 1 && state.pieces.some(p => p.guard8) && !group.length);
+  say('名字上方多了<b>「陣」</b>字，就是受到八陣保護。', ['pc', T_GONG]);
+  say('其他軍師的計謀：<br>龐統<b>連環</b>：鎖住一群相連的敵人<br>司馬懿<b>堅守</b>：2 格內的己方不能被攻擊<br>周瑜<b>火計</b>：燒掉<b>面向那邊</b>的 4 格，敵我都燒，所以先轉好面向再按', ['pc', T_LIANG]);
+  act('還有 1 次行動，但這回合不想再動了。按<b>「結束回合」</b>。', ['btn', '#hend'], () => state.turn === 1);
+  watch(() => tutFoe(T_WEI, -1, 1, 1, [T_GONG]));
+  roll('典韋殺過來了！按<b>「擲骰」</b>。', { [T_WEI]: '+1', [T_GONG]: '+0' });
+  say('攻 6 對守 1，本來一定陣亡。因為有<b>八陣</b>，守住了！', ['sel', card(T_GONG) + ' .res']);
+  cont('按<b>「繼續」</b>。');
+  watch(() => tutFoe(T_YI, -1, -1, 2));
+
+  ch = '招降與說服';
+  act('反擊的時候到了！點<b>關羽</b>。', ['cell', 0, 3], () => tutSel(T_YU));
+  act('走到典韋的<b>側面</b>，避開他攻擊最強的正面。', ['cell', -1, 2], () => tutPend(-1, 2));
+  act('面向典韋，<b>連點兩下</b>。', ['arrow2', 0], () => phase === 'attack');
+  act('點<b>「戰」</b>。', ['cell', -1, 1], () => !!bt);
+  roll('按<b>「擲骰」</b>。', { [T_YU]: '說', [T_WEI]: '+1' });
+  TUT_STEPS.push({ ch, t: '擲到<b>「說」</b>又打贏，你可以選：<br><b>殺</b>：把他打倒<br><b>招降</b>：他變成你的棋，下回合起聽你指揮<br>選一個吧。', at: ['sel', card(T_WEI) + ' .ft'], do: [['btn', '#fight .kl'], ['btn', '#fight .cv2']], auto: [['btn', '#fight .cv2']], until: () => !bt });
+  act('軍師還有另一招：<b>說服</b>。點<b>諸葛亮</b>。', ['cell', 1, 2], () => tutSel(T_LIANG));
+  act('走到許褚旁邊。', ['cell', 2, 0], () => tutPend(2, 0));
+  act('軍師只能說服<b>正前方</b>緊貼著的一隻敵人，所以正面一定要對著許褚。<b>連點兩下</b>。', ['arrow2', 2], () => phase === 'attack');
+  act('這次浮現的是<b>「說服」</b>。軍師出手不會殺人，成功就是招降。<br>敵方主公說服不了，劉備身邊的棋也說服不了。<br>點許褚。', ['cell', 3, 0], () => !!bt);
+  roll('按<b>「擲骰」</b>。', { [T_LIANG]: '說', [T_CHU]: '+1' });
+  say('擲到<b>「說」</b>，直接成功！擲到其他面，就照平常比攻守。<br>小心：如果沒說服，又被對方還擊打贏，軍師會陣亡。', ['sel', card(T_LIANG)]);
+  cont('猛將許褚歸降！按<b>「繼續」</b>。');
+  watch(() => tutFoe(T_YI, 0, -1, 1, [T_QI]));
+  roll('敵方軍師也會來說服你的棋。按<b>「擲骰」</b>抵抗。', { [T_YI]: '士氣2', [T_QI]: '+2' });
+  cont('說服 2 對守 3，騎兵不為所動。按<b>「繼續」</b>。');
+  watch(async () => { state = recruit(state, -3, -1, 'zu'); log.push(`${state.ply}. ${NAMES[1]}方增兵：步兵`); draw(); await tutSleep(900); passAction(true); startTurn(); await tutSleep(100); await tutUntilIdle(); });
+
+  ch = '決勝';
+  act('最後一擊！先用陣進攻。點<b>步兵</b>。', ['cell', 1, 0], () => tutSel(T_BU));
+  act('再點<b>弓兵</b>，組成陣。', ['cell', 0, 1], () => tutSel(T_BU, T_GONG));
+  act('在這格<b>連點兩下</b>，全陣向前。', ['cell2', 1, -1], () => phase === 'attack');
+  act('陣走完後可以<b>全員出手</b>：陣裡每一隻碰到敵人的棋都會一起攻擊。點<b>司馬懿</b>。', ['cell', 0, -1], () => !!bt);
+  roll('騎兵等一下有重要任務，這次<b>不要勾選</b>夾擊。直接按<b>「擲骰」</b>。', { [T_BU]: '+2', [T_GONG]: '+1', [T_YI]: '士氣2' });
+  cont('司馬懿倒下了！按<b>「繼續」</b>。');
+  say('看！曹操身邊已經沒有護衛，他的<b>正前方</b>也沒有人擋住。', ['pc', T_CAO]);
+  act('點<b>騎兵</b>。', ['cell', 1, -2], () => tutSel(T_QI));
+  act('騎兵的絕招是<b>衝鋒</b>：<b>直線走 2 格以上</b>再出手，對方不能還擊。<br>路線中間不能有棋子、山、林、河。點這一格。', ['cell', -1, -2], () => tutPend(-1, -2));
+  act('面向曹操，<b>連點兩下</b>。', ['arrow2', 5], () => phase === 'attack');
+  act('點曹操，<b>取他首級！</b>', ['cell', -2, -2], () => !!bt);
+  roll('按<b>「擲骰」</b>！', { [T_QI]: '+2', [T_CAO]: '士氣2' });
+  cont('攻 5 對守 4，曹操敗了！按<b>「繼續」</b>。');
+  say('<b>擒主成功，你贏了！</b><br>記住這幾點：<br>1. 用正面對敵，打敵人的背面<br>2. 多用陣、夾擊和衝鋒<br>3. 主公身邊要留人保護<br>4. 忘了效果，就把滑鼠停在棋子或地形上看');
+  act('教學完畢！按<b>「離開」</b>回到選單，選【斬將】就可以正式開戰。', ['btn', '#tutquit'], () => false, { end: true });
 }
 </script>
 </body>
