@@ -3097,7 +3097,7 @@ deckBox.addEventListener('pointerover', e => {
   const d = e.target.closest('.dcard'); if (!d || drag || e.pointerType === 'touch') return;
   tipWant('d' + d.dataset.t, d.dataset.t, dp ? dp.side : 0, d.getBoundingClientRect(), true);
 });
-deckBox.addEventListener('pointerleave', tipHide);
+deckBox.addEventListener('pointerleave', () => tipHide());
 $('svg').addEventListener('pointermove', e => {
   if (drag || e.pointerType === 'touch' || bt) return tipHide();
   const c = cellAt(e.clientX, e.clientY), p = c && at(state, c[0], c[1]);
@@ -3106,8 +3106,107 @@ $('svg').addEventListener('pointermove', e => {
   const cx = m.e + x * k, cy = m.f + y * k, rr = S * k;
   tipWant('b' + p.id + p.type + p.q + ',' + p.r, p.type, p.side, { left: cx - rr, right: cx + rr, top: cy - rr, height: 2 * rr }, false);
 });
-$('svg').addEventListener('pointerleave', tipHide);
-addEventListener('pointerdown', tipHide, true);
+$('svg').addEventListener('pointerleave', () => tipHide());
+addEventListener('pointerdown', () => tipHide(), true);
+
+// ---- 滑鼠移到格子上：棋盤左下的空白處顯示這格的地形資料（2026-12-24，負責人要求） ----
+// 固定放在棋盤外面，不跟著滑鼠、不蓋住棋格；棋子的資料照舊浮在棋子旁邊。
+// 每種地形一組 [對誰, 效果, 哪些棋子適用]；格子上有棋子時，適用的那幾行會亮起來。魏蜀吳版在 sgk_ui.js 補上兵種和角色的部分。
+const TI_KINDS = ['', 'hill', 'forest', 'river', 'fort'];
+const tiAll = () => true, tiCav = p => p.type === 'qi' || TYPES[p.type].b === '騎';
+function terrainRows(t) {
+  const up = '走上山就要停下（陣也一樣）；沿相連的山可以繼續走，下山照常';
+  if (t === 'hill') return [['所有棋子', '每一面守 +1', tiAll], ['移動', up]];
+  if (t === 'fort') return [
+    ['佔領', '己方棋子站在上面才算佔領，離開就不算'],
+    ['佔領方', '自己的回合開始時士氣 +1' + (CFG.zRounds ? `；${CFG.zRounds} 回合到時，佔較多據點的一方勝` : ''), tiAll],
+    ['所有棋子', '據點也算山：每一面守 +1', tiAll], ['移動', up]];
+  if (t === 'forest') return [
+    ['所有棋子', '在林中只會被主攻者攻擊，夾擊夥伴和陣的其他成員打不到', tiAll],
+    ['移動', '走進林就要停下（陣也一樣）'],
+    ['騎', '從林出發只能走 1 格', tiCav]];
+  if (t === 'river') return [
+    ['移動', '走進河就要停下（陣也一樣）'],
+    ['所有棋子', '從河出發只能走 1 格；陣裡有一隻在河中，全陣只能走 1 格', tiAll]];
+  return [['所有棋子', '沒有特別效果，照常移動和戰鬥']];
+}
+const tinfo = document.createElement('div'); tinfo.id = 'tinfo'; tinfo.hidden = true;
+// 棋盤正下方的一排：左邊地形資料、右邊後援增兵框（2026-12-24，負責人要求）；太窄時上下排，後援增兵框在上
+const under = document.createElement('div'); under.id = 'under';
+$('svg').after(under); under.append(tinfo, resBox);
+css.textContent += `
+#tinfo{position:absolute;z-index:2;box-sizing:border-box;pointer-events:none;display:grid;font-size:13px;line-height:1.5}
+#tinfo[hidden]{display:none}
+#under{display:flex;gap:16px;align-items:flex-start;grid-column:1/-1}
+#under.narrow{flex-direction:column;gap:0}
+#under.narrow>#resbox{order:-1}
+#tinfo.flow{position:static;margin-top:8px;flex:1 1 0;min-width:0}
+#under.narrow>#tinfo.flow{flex:none;width:100%}
+#under:not(.narrow)>#resbox{flex:0 0 280px;width:auto}
+#under.pair>#tinfo{font-size:12px;line-height:1.45}
+#under.pair>#tinfo h5{font-size:14px}
+#under.pair>#tinfo h5 small{font-size:12px}
+#under.pair>#tinfo p{padding:1px 6px}
+#tinfo>div{grid-area:1/1;visibility:hidden}
+#tinfo>div.on{visibility:visible}
+#tinfo h5{margin:0 0 4px;font-size:16px;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#tinfo h5 i{width:14px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.35);flex:none}
+#tinfo h5 small{font-size:13px;font-weight:700}
+#tinfo p{margin:0;padding:2px 6px;border-left:3px solid var(--line)}
+#tinfo p.hit{border-left-color:#e8a317;background:rgba(232,163,23,.18)}
+`;
+let tiCell = null;
+function drawTerrainInfo() {
+  tinfo.hidden = GAME !== 'zhan' || !state;
+  if (tinfo.hidden) return;
+  if (tiCell && !onBoard(...tiCell)) tiCell = null;
+  const now = tiCell ? terr(...tiCell) || '' : null, P = tiCell && view().pieces.find(p => p.q === tiCell[0] && p.r === tiCell[1]);
+  // 五種地形疊在同一格，只顯示一種：高度固定，滑鼠換格時文字不會上下跳
+  tinfo.innerHTML = `<div class="${now === null ? 'on' : ''}"><h5>地形資料</h5><p>滑鼠移到棋盤的格子上，這裡會顯示那格的地形效果</p></div>` + TI_KINDS.map(t => {
+    const p = t === now ? P : null;
+    return `<div class="${t === now ? 'on' : ''}"><h5><i style="background:${t ? TCOL[t][0] : '#e3d3ad'}"></i>${t ? TERRAIN[t] : '平地'}${p ? `<small style="color:${SIDECOL[p.side]}">${esc(NAMES[p.side] + '・' + longName(TYPES[p.type]))}在這格</small>` : ''}</h5>` +
+      terrainRows(t).map(([who, txt, on]) => `<p class="${p && on && on(p) ? 'hit' : ''}"><b>${esc(who)}</b>：${esc(txt)}</p>`).join('') + '</div>';
+  }).join('');
+  placeTerrainInfo();
+}
+// 找位置：先試棋盤左邊，不夠寬就往左下的缺角靠，都放不下（手機、窄視窗）就排在棋盤下面
+function placeTerrainInfo() {
+  if (tinfo.hidden) return;
+  const svg = $('svg'), mv = svg.getAnimations ? svg.getAnimations() : [];
+  if (mv.length) { mv[0].finished.then(placeTerrainInfo, () => {}); return; } // 面板收起／展開的滑動還沒停
+  const m = svg.getScreenCTM(), box = svg.parentNode.getBoundingClientRect(), end = svg.getBoundingClientRect().bottom;
+  if (!m || !box.width) return;
+  const col = {}; // 每一直行最下面的邊
+  for (const [q, r] of CELLS) col[q] = Math.max(col[q] ?? -1e9, m.f + (xy(q, r)[1] + H / 2) * m.a);
+  const qs = Object.keys(col).map(Number).filter(q => q <= 0).sort((a, b) => a - b), gap = 12;
+  tinfo.classList.remove('flow'); under.classList.remove('pair'); under.classList.toggle('narrow', box.width < 520);
+  for (let i = 0; i < qs.length; i++) {
+    const right = m.e + (xy(qs[i], 0)[0] - S) * m.a - gap;
+    let left = Math.max(box.left, right - 340);
+    if (right - left < 240) left = Math.max(10, right - 240); // 棋盤外左邊還有空白就用
+    if (right - left < 165) continue;
+    tinfo.style.width = right - left + 'px';
+    const h = tinfo.offsetHeight, hud = $('hud').getBoundingClientRect().bottom + 8;
+    // 棋盤比畫面高時，左邊的面板停在畫面底部，不用捲下去才看得到
+    const top = i ? end - h : Math.min(end, Math.max(innerHeight - 8, h + (right > box.left ? hud : 8))) - h;
+    if (i && top < col[qs[i - 1]] + gap) continue;
+    if (!i && top < hud && right > box.left) continue;
+    tinfo.style.left = left - box.left + 'px'; tinfo.style.top = top - box.top + 'px';
+    return;
+  }
+  tinfo.classList.add('flow'); tinfo.style.width = '';
+  under.classList.toggle('pair', !resBox.hidden && box.width >= 520); // 並排時地形資料字小一點
+}
+const tiSet = e => {
+  const c = cellAt(e.clientX, e.clientY);
+  if (!c || (tiCell && c[0] === tiCell[0] && c[1] === tiCell[1])) return; // 滑鼠離開棋盤時留著最後一格，方便慢慢看
+  tiCell = c; drawTerrainInfo();
+};
+$('svg').addEventListener('pointermove', tiSet);
+$('svg').addEventListener('pointerdown', tiSet); // 觸控：點一下格子也會顯示
+addEventListener('resize', placeTerrainInfo);
+addEventListener('scroll', placeTerrainInfo, { passive: true });
+{ const d0 = draw; draw = function () { d0.apply(this, arguments); drawTerrainInfo(); }; }
 
 if (typeof SGK === 'undefined') reset(); // 魏蜀吳試玩版由 sgk_ui.js 換好角色後才開局
 </script>
