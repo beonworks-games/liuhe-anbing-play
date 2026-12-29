@@ -3247,8 +3247,9 @@ if (typeof SGK === 'undefined') reset(); // 魏蜀吳試玩版由 sgk_ui.js 換�
 // ==== 【報錯】按鈕（2026-12-29）====
 // 右下角永遠在最上層。按下：遊戲停住（GP.pause）→ 把遊戲畫面畫成圖片 → 視窗裡看截圖、打字 → 確定／取消後遊戲接著走。
 // Artifact 版：截圖存進 assets、文字和棋局存進 db 的 reports/編號，Claude 直接讀得到（讀法見 CLAUDE.md）。
-// 公開版沒有資料庫：存成一張圖片（截圖＋文字，檔案尾端附棋局資料），由玩家傳給作者。
+// 公開版沒有資料庫：BUG_URL 有填時送到收件程式（worker/report.js），開一張 issue；沒填或送不到，就存成一張圖片（截圖＋文字，檔案尾端附棋局資料），由玩家傳給作者。
 {
+  const BUG_URL = window.LHAB_BUG_URL ?? 'https://liuhe-report.oritoy-tw-mo.workers.dev/'; // 收件程式的網址（測試時設成 '' 或假網址，免得真的開問題單）
   const errs = []; // 最近的程式錯誤，一起附上
   const note = m => { errs.push(String(m).slice(0, 400)); if (errs.length > 8) errs.shift(); };
   addEventListener('error', e => note((e.message || '') + ' @' + (e.lineno || '') + ':' + (e.colno || '')));
@@ -3337,8 +3338,8 @@ body #tutbar{bottom:54px}
     GP.pause();
     const me = cur = { at: Date.now(), data: gameData(), pic: null, busy: false };
     let s = null; try { s = snapSvg(); } catch (e) { note(e); }
-    shot.textContent = '截圖中…'; txt.value = ''; msg.textContent = ''; txt.hidden = no.hidden = false; ok.disabled = no.disabled = false; ok.textContent = PUB ? '確定（存成圖片）' : '確定';
-    $('bugnote').textContent = (PUB ? '按確定會把截圖和文字存成一張圖片，請再傳給遊戲作者。' : '按確定會把截圖和文字送給遊戲作者。') + '會一併附上當時的棋局資料和瀏覽器版本。' + (mode === 3 && online ? '綫上對戰時，對手那邊不會停。' : '');
+    shot.textContent = '截圖中…'; txt.value = ''; msg.textContent = ''; txt.hidden = no.hidden = false; ok.disabled = no.disabled = false; ok.textContent = PUB && !BUG_URL ? '確定（存成圖片）' : '確定';
+    $('bugnote').textContent = (PUB && !BUG_URL ? '按確定會把截圖和文字存成一張圖片，請再傳給遊戲作者。' : '按確定會把截圖和文字送給遊戲作者。') + '會一併附上當時的棋局資料和瀏覽器版本。' + (mode === 3 && online ? '綫上對戰時，對手那邊不會停。' : '');
     dlg.showModal(); txt.focus();
     me.wait = (s ? limit(capture(s), 15000) : Promise.reject(new Error('snap'))).then(p => { if (cur !== me) return; me.pic = p; showPic(p.blob); }).catch(e => { note('截圖：' + (e && (e.message || e.code))); if (cur === me) shot.textContent = '這個瀏覽器截不到圖，仍然可以用文字報錯。'; });
   };
@@ -3359,6 +3360,20 @@ body #tutbar{bottom:54px}
     }
     await limit(db.doc('reports/' + id).set({ at: me.at, ver: VERSION, text, shot: pic, shotErr: picErr, data: me.data, done: false }), 20000);
     return { id, pic };
+  }
+  // 送到公開版的收件程式
+  const b64 = blob => new Promise((y, n) => { const r = new FileReader(); r.onload = () => y(String(r.result).split(',')[1]); r.onerror = () => n(new Error('read')); r.readAsDataURL(blob); });
+  async function post(me, text) {
+    let pic = null;
+    if (me.pic) { // 縮小一點再送
+      const s = me.pic.c, k = Math.min(1, 1500 / Math.max(s.width, s.height)), c = document.createElement('canvas'); c.width = Math.round(s.width * k); c.height = Math.round(s.height * k);
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(s, 0, 0, c.width, c.height);
+      pic = await b64(await new Promise(y => c.toBlob(y, 'image/jpeg', .72)));
+    }
+    const body = JSON.stringify({ ver: VERSION, text, data: me.data, shot: pic });
+    const r = await limit(fetch(BUG_URL, { method: 'POST', headers: { 'content-type': 'text/plain' }, body }), 30000), o = await limit(r.json(), 10000);
+    if (!r.ok || !o.id) throw { code: o.error || r.status };
+    return o.id + (pic && !o.shot ? '（截圖沒有存到，文字和棋局資料都收到了）' : '');
   }
   // 截圖下面接上文字，合成一張圖；棋局資料接在檔案尾端（看圖軟體會忽略）
   async function sheet(me, text) {
@@ -3385,11 +3400,14 @@ body #tutbar{bottom:54px}
     const me = cur; if (!me || me.busy) return;
     if (me.done) return close();
     const text = txt.value.trim();
-    me.busy = true; ok.disabled = no.disabled = true; msg.textContent = PUB ? '製作圖片中…' : '送出中…';
+    me.busy = true; ok.disabled = no.disabled = true; msg.textContent = PUB && !BUG_URL ? '製作圖片中…' : '送出中…';
     let after = null;
     try {
       await me.wait;
-      if (PUB) { const t = await save(await sheet(me, text), me.at); if (t) after = () => finish(t); else msg.textContent = '還沒有傳出去，可以再按一次確定。'; }
+      let sent = null;
+      if (PUB && BUG_URL) try { sent = await post(me, text); } catch (e) { note('送出：' + (e && (e.code || e.message))); }
+      if (sent) after = () => finish(`已送出，謝謝！報錯編號：${sent}`);
+      else if (PUB) { let t = await save(await sheet(me, text), me.at); if (t && BUG_URL) t = '自動送出失敗，改成存圖片。' + t; if (t) after = () => finish(t); else msg.textContent = '還沒有傳出去，可以再按一次確定。'; }
       else {
         try { const r = await send(me, text); after = () => finish(`已送出，謝謝！報錯編號：${r.id}` + (me.pic && !r.pic ? '（截圖沒有存到，文字和棋局資料都收到了）' : '')); }
         catch (e) {
