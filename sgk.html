@@ -185,6 +185,39 @@ svg{width:100%;height:auto;display:block;overflow:visible;user-select:none;touch
 </div>
 </div>
 <script>
+// ---- 遊戲時鐘（2026-12-29）：按【報錯】時整個遊戲停住，關掉視窗後從原處接下去 ----
+// 遊戲裡的計時一律用 GP.timeout／GP.interval／GP.clear／GP.now，不要直接用瀏覽器的 setTimeout、performance.now，否則暫停時停不下來。
+// 連線（net.js）和送出報錯不能停，照用瀏覽器的 setTimeout。
+const GP = (() => {
+  const timers = new Map(), later = new Map(), hooks = [], real = () => performance.now();
+  let on = false, off = 0, at = 0, seq = 0, anims = [];
+  const arm = t => { t.t0 = real(); t.h = setTimeout(() => { if (t.every) { t.left = t.ms; arm(t); } else timers.delete(t.id); t.f(); }, Math.max(0, t.left)); };
+  const add = (f, ms, every) => { const t = { id: ++seq, f, ms: +ms || 0, left: +ms || 0, every }; timers.set(t.id, t); if (!on) arm(t); return t.id; };
+  return {
+    get on() { return on; },
+    hooks, // { pause(), resume() }：音樂、音效
+    now: () => (on ? at : real()) - off,
+    timeout: (f, ms) => add(f, ms, false),
+    interval: (f, ms) => add(f, ms, true),
+    clear(id) { const t = timers.get(id); if (t) { clearTimeout(t.h); timers.delete(id); } },
+    later(key, f) { later.set(key, f); }, // 暫停中收到的綫上棋局：同一個 key 只留最新的，恢復後才套用
+    pause() {
+      if (on) return;
+      at = real(); on = true;
+      for (const t of timers.values()) { clearTimeout(t.h); t.left -= at - t.t0; }
+      anims = document.getAnimations().filter(a => a.playState === 'running'); anims.forEach(a => a.pause());
+      hooks.forEach(h => h.pause());
+    },
+    resume() {
+      if (!on) return;
+      off += real() - at; on = false;
+      anims.forEach(a => { if (a.playState === 'paused') a.play(); }); anims = [];
+      for (const t of [...timers.values()]) arm(t);
+      hooks.forEach(h => h.resume());
+      const fs = [...later.values()]; later.clear(); fs.forEach(f => f());
+    },
+  };
+})();
 // 六合案兵 prototype 0.10 — 斬將 (kill the lord; each side's two outer 卒 are now 騎) and 奪糧 (blue cavalry raids three granaries, red defends and reinforces)
 const VERSION = '魏蜀吳試玩版';
 const R = 3;
@@ -1937,7 +1970,7 @@ const recNow = () => phase === 'move' && !bt && canRecruit(state);
 const mineBattle = () => mode !== 3 || (online && online.seat >= 0 && online.seat === bt.as);
 
 function reset() {
-  clearTimeout(timer);
+  GP.clear(timer);
   state = newGame(); log = []; fx = null; shownRest.clear(); tglowTurn = undefined; startTurn();
 }
 // ---- game mode (斬將／奪糧): board shape, texts ----
@@ -1969,7 +2002,7 @@ function chooseGame(g, task) {
   $('title').hidden = true;
 }
 for (const b of document.querySelectorAll('[data-g]')) b.onclick = () => chooseGame(b.dataset.g, b.dataset.task);
-$('totitle').onclick = () => { clearTimeout(timer); $('title').hidden = false; };
+$('totitle').onclick = () => { GP.clear(timer); $('title').hidden = false; };
 
 function drawPiece(svg, p, opts) {
   const [x, y] = xy(p.q, p.r), T = TYPES[p.type], col = busy(p) ? (p.side ? '#b99a98' : '#93a7b8') : p.side ? 'var(--red)' : 'var(--blue)';
@@ -2019,11 +2052,11 @@ const members = () => group.map(id => by(state, id));
 const FX_MS = 1100;
 let fx = null;
 function rested(ids) {
-  fx = ids.length && !matchMedia('(prefers-reduced-motion: reduce)').matches ? { ids, t0: performance.now() } : null;
+  fx = ids.length && !matchMedia('(prefers-reduced-motion: reduce)').matches ? { ids, t0: GP.now() } : null;
 }
 // redrawn with the board each time, resumed from where it was
 function drawRest(svg) {
-  if (!fx || performance.now() - fx.t0 > FX_MS) return;
+  if (!fx || GP.now() - fx.t0 > FX_MS) return;
   for (const p of state.pieces.filter(p => fx.ids.includes(p.id))) {
     const [x, y] = xy(p.q, p.r);
     const g = el('g', { transform: `translate(${x},${y})`, 'pointer-events': 'none' }, svg);
@@ -2035,7 +2068,7 @@ function drawRest(svg) {
       { transform: 'translateY(0) scale(1)', opacity: 1, offset: .65 },
       { transform: 'translateY(0) scale(.9)', opacity: 0 },
     ], { duration: FX_MS, easing: 'ease-in', fill: 'both' });
-    a.currentTime = performance.now() - fx.t0;
+    a.currentTime = GP.now() - fx.t0;
   }
 }
 // end one action; the turn passes when none are left
@@ -2262,7 +2295,7 @@ function draw() {
       else g.setAttribute('opacity', 0.55);
       g.addEventListener('click', e => {
         e.stopPropagation();
-        const now = performance.now(), dbl = UX2 && lastArrow && lastArrow.d === d && now - lastArrow.t < 450;
+        const now = GP.now(), dbl = UX2 && lastArrow && lastArrow.d === d && now - lastArrow.t < 450;
         pend.f = d; lastArrow = dbl ? null : { d, t: now };
         if (dbl) confirmMove(); else draw();
       });
@@ -2325,7 +2358,7 @@ function renderRef(force) {
   for (const inp of box.querySelectorAll('.face')) {
     inp.onkeydown = e => { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = TYPES[inp.dataset.k].die[+inp.dataset.i].label; inp.blur(); } };
     inp.onchange = () => editFace(inp.dataset.k, +inp.dataset.i, inp.value);
-    inp.onblur = () => setTimeout(() => renderRef(), 0);
+    inp.onblur = () => GP.timeout(() => renderRef(), 0);
   }
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   on('askok', () => { const note = $('asknote').value.trim(); if (!note) { $('asknote').focus(); return; } setFace(ask.k, ask.i, { t: 'custom', label: ask.txt, note }); ask = null; renderRef(true); });
@@ -2467,7 +2500,7 @@ function playFate() {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (still) { list.forEach(x => reveal(x[2])); list.length = 0; }
   const run = fateRun = { stop: false }, o = $('fatefx');
-  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const wait = ms => new Promise(r => GP.timeout(r, ms));
   (async () => {
     for (const [id, k, kk] of list) {
       if (run.stop) return;
@@ -2584,7 +2617,7 @@ async function playHits(run, still) {
     if (r.canD && !r.noBack) list.push({ on: a, kind: hitArm(by(state, d)), win: r.back, at: i * gap + gap / 2 });
   });
   if (!list.length) return;
-  const o = $('hitfx'), wait = ms => new Promise(r => setTimeout(r, ms)), seen = {};
+  const o = $('hitfx'), wait = ms => new Promise(r => GP.timeout(r, ms)), seen = {};
   o.innerHTML = list.map(h => { const n = seen[h.on] = (seen[h.on] ?? -1) + 1; return `<div class="hit" data-c="${h.on}" data-kind="${h.kind}" data-n="${n}" data-win="${+h.win}">${hitArt[h.kind](h.win ? HIT_RED : HIT_GREY)}</div>`; }).join('');
   placeHits();
   const end = list[list.length - 1].at;
@@ -2592,7 +2625,7 @@ async function playHits(run, still) {
     const h = list[i], svg = e.firstChild, delay = 150 + h.at;
     const play = (el, k, opt) => el.animate(k, { delay, fill: 'backwards', ...opt });
     // 魏蜀吳試玩版的音效：打敗對方用兵器（或說服）的聲音，守住一律盾牌聲
-    if (window.sfx) setTimeout(() => { if (!run.stop) sfx(h.win ? h.kind : 'block'); }, delay);
+    if (window.sfx) GP.timeout(() => { if (!run.stop) sfx(h.win ? h.kind : 'block'); }, delay);
     if (still) return;
     if (h.kind === 'foot' || h.kind === 'horse') {
       // the blade comes from above: right to left for the slanting cut, left to right (= downwards once turned) for the horse's
@@ -2606,7 +2639,7 @@ async function playHits(run, still) {
       svg.querySelectorAll('.wd').forEach((w, k) => play(w, [{ opacity: 0 }, { opacity: 1 }], { duration: 90, delay: delay + 200 + k * 70 }));
     }
     // a blow that fells shakes the card's picture; one that is held only nudges it
-    setTimeout(() => {
+    GP.timeout(() => {
       const c = !run.stop && $('fight').querySelector(`.cd[data-f="${h.on}"] .cube`), s = h.win ? 5 : 1.5;
       if (c) c.animate([0, -s, s, -s * .6, s * .4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 });
     }, delay + 150);
@@ -2616,7 +2649,7 @@ async function playHits(run, still) {
   // the marks fade while the beaten cards turn dark
   const marks = [...o.children];
   marks.forEach(e => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: 'ease-in', fill: 'forwards' }));
-  setTimeout(() => marks.forEach(e => e.remove()), 450);
+  GP.timeout(() => marks.forEach(e => e.remove()), 450);
 }
 function drawFight() {
   const t = $('fight');
@@ -2642,8 +2675,8 @@ function drawFight() {
   const go = bt.go || {}, flip = bt.flip || {};
   const needRoll = sides.filter(live), needFlip = fateSides.filter(live);
   // everyone has pressed: the attacker's screen rolls (online the dice are rolled in one place), and fate turns over by itself
-  if (bt.step === 'ready' && needRoll.every(sd => go[sd]) && !bt.started && (mode !== 3 || mineBattle())) { bt.started = true; setTimeout(() => { if (bt && bt.step === 'ready') roll(); }, needRoll.length ? 0 : 400); }
-  if (bt.step === 'fate' && needFlip.every(sd => flip[sd]) && !bt.autoFlip) { bt.autoFlip = true; const b0 = bt; setTimeout(() => { if (bt === b0 && bt.step === 'fate') { bt.step = 'result'; draw(); sync(); } }, needFlip.length ? 0 : 900); }
+  if (bt.step === 'ready' && needRoll.every(sd => go[sd]) && !bt.started && (mode !== 3 || mineBattle())) { bt.started = true; GP.timeout(() => { if (bt && bt.step === 'ready') roll(); }, needRoll.length ? 0 : 400); }
+  if (bt.step === 'fate' && needFlip.every(sd => flip[sd]) && !bt.autoFlip) { bt.autoFlip = true; const b0 = bt; GP.timeout(() => { if (bt === b0 && bt.step === 'fate') { bt.step = 'result'; draw(); sync(); } }, needFlip.length ? 0 : 900); }
   const ctlFor = sd => {
     if (bt.step === 'ready' && live(sd)) return go[sd] ? '<span class="sm">已準備</span>' : press(sd) ? `<button class="roll" data-s="${sd}">擲骰</button>` + (sd === bt.as ? '<button id="noatk" style="font-size:11px;font-weight:400">不打了</button>' : '') : '<span class="sm">等待對手擲骰…</span>';
     if (bt.step === 'fate' && needFlip.includes(sd)) return flip[sd] ? '<span class="sm">已翻開</span>' : press(sd) ? `<button class="flip" data-s="${sd}">翻開命運卡</button>` : '<span class="sm">等待對手翻牌…</span>';
@@ -2713,7 +2746,7 @@ function drawFight() {
 const CN = n => { const d = '零一二三四五六七八九'; return n <= 10 ? (n === 10 ? '十' : d[n]) : n < 20 ? '十' + d[n % 10] : n < 100 ? d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '') : String(n); };
 // 新流程：每個勢力回合開始時，該勢力的 HUD 和棋盤上所有棋子邊緣發光一下，讓大家知道輪到誰
 const TG_MS = 1000;
-const glowing = () => !!tglow && performance.now() < tglow.t0 + TG_MS; // nobody may act until the banner and the glow are over
+const glowing = () => !!tglow && GP.now() < tglow.t0 + TG_MS; // nobody may act until the banner and the glow are over
 // turn banner: the screen darkens to 90%, 「X方第N回合」 glides in from the right, rests, glides out to the left, then the glow
 const BAN_IN = 300, BAN_FLY = 650, BAN_HOLD = 1000, BAN_OUT = 300, BAN_MS = BAN_IN + BAN_FLY * 2 + BAN_HOLD + BAN_OUT;
 const ban = document.createElement('div');
@@ -2745,7 +2778,7 @@ function turnGlowCheck() {
   tglowTurn = key;
   const banner = UX2 && key !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   // the glow starts once the banner has gone; until then nobody may act
-  tglow = banner ? { side: state.turn, t0: performance.now() + BAN_MS } : null;
+  tglow = banner ? { side: state.turn, t0: GP.now() + BAN_MS } : null;
   if (banner) playBanner(state.turn, `${NAMES[state.turn]}方第${CN(roundOf(state))}回合`);
   // the game is over: the same banner announces the result (e.g. 藍方擒主勝)
   const w = state.winner;
@@ -2753,7 +2786,7 @@ function turnGlowCheck() {
 }
 const tgCol = sd => sd === 'draw' ? '#e8a317' : sd ? '#ff4d4d' : '#3fa2ff';
 function drawTurnGlow(svg, shown) {
-  if (!tglow || performance.now() - tglow.t0 > TG_MS) return; // before t0 the animation simply waits (negative current time)
+  if (!tglow || GP.now() - tglow.t0 > TG_MS) return; // before t0 the animation simply waits (negative current time)
   const defs = el('defs', {}, svg), f = el('filter', { id: 'tglow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
   el('feGaussianBlur', { stdDeviation: 5 }, f);
   for (const p of shown.pieces.filter(p => p.side === tglow.side)) {
@@ -2761,7 +2794,7 @@ function drawTurnGlow(svg, shown) {
     const g = el('g', { transform: `translate(${x},${y})`, 'pointer-events': 'none' }, svg);
     const ring = el('polygon', { points: hexPts(S - 2), fill: 'none', stroke: tgCol(tglow.side), 'stroke-width': 14, filter: 'url(#tglow)', opacity: 0 }, g);
     const a = ring.animate([{ opacity: 0 }, { opacity: 1, offset: .35 }, { opacity: 0 }], { duration: TG_MS, easing: 'ease-out', fill: 'both' });
-    a.currentTime = performance.now() - tglow.t0;
+    a.currentTime = GP.now() - tglow.t0;
   }
 }
 function drawHud() {
@@ -2781,9 +2814,9 @@ function drawHud() {
       `<div>剩餘行動 ${acts}${who ? `<span style="font-size:12px">${who}</span>` : ''}</div></div></div>` +
       (me && canEnd && state.turn === i ? `<button class="end${acts === 0 || stuck ? ' must' : ''}${stuck ? ' stuck' : ''}" id="hend">結束回合</button>` + (stuck ? '<div class="stk">沒有棋子能再行動了（出手攻擊過的棋要休息一回合），請按「結束回合」。</div>' : '') : '<div class="gap"></div>') + reserveRow(i, me && w === null && !ai) + `</div>`;
   }).join('');
-  if (tglow && performance.now() - tglow.t0 < TG_MS) {
+  if (tglow && GP.now() - tglow.t0 < TG_MS) {
     const box = h.querySelectorAll('.hb')[tglow.side], c = tgCol(tglow.side);
-    if (box) box.animate([{ boxShadow: `0 0 0 0 ${c}00` }, { boxShadow: `0 0 18px 7px ${c}`, offset: .35 }, { boxShadow: `0 0 0 0 ${c}00` }], { duration: TG_MS, easing: 'ease-out' }).currentTime = performance.now() - tglow.t0;
+    if (box) box.animate([{ boxShadow: `0 0 0 0 ${c}00` }, { boxShadow: `0 0 18px 7px ${c}`, offset: .35 }, { boxShadow: `0 0 0 0 ${c}00` }], { duration: TG_MS, easing: 'ease-out' }).currentTime = GP.now() - tglow.t0;
   }
   for (const b of h.querySelectorAll('.hrec')) b.onclick = () => { if (!glowing()) $('rec').click(); };
   for (const b of h.querySelectorAll('.res button')) b.onclick = () => { if (glowing()) return; placing = placing === b.dataset.t ? false : b.dataset.t; draw(); };
@@ -2933,7 +2966,7 @@ function roll() {
       draw(); sync(); return;
     }
     bt.flash = types.map(t => esc(TYPES[t].die[rd6()].label)); draw();
-    timer = setTimeout(spin, 80);
+    timer = GP.timeout(spin, 80);
   };
   spin();
 }
@@ -2993,7 +3026,7 @@ function clickCell(q, r) {
   const lead = by(state, group[0]), s = shiftFor(q, r);
   if (s) {
     // 新流程：雙擊目的格也算確定（陣沒有箭頭，只能這樣確定）
-    const now = performance.now(), same = pend && pend.dq === s[0] && pend.dr === s[1];
+    const now = GP.now(), same = pend && pend.dq === s[0] && pend.dr === s[1];
     if (UX2 && same && lastCell && lastCell.k === q + ',' + r && now - lastCell.t < 450) { lastCell = null; return confirmMove(); }
     lastCell = { k: q + ',' + r, t: now };
     pend = { dq: s[0], dr: s[1], f: pend ? pend.f : lead.f }; draw();
@@ -3021,16 +3054,16 @@ function quietDone() { finishQuiet(); } // the move stands without a fight; the 
 
 function runAI() {
   phase = 'ai';
-  timer = setTimeout(() => {
+  timer = GP.timeout(() => {
     if (canRecruit(state)) { state = aiRecruit(state); log.push(`${state.ply}. ${NAMES[state.turn]}方增兵`); draw(); }
     const c = chooseAction(state);
     state = applyMove(state, c.move); group = c.move.map(o => o.id); draw();
-    timer = setTimeout(() => {
+    timer = GP.timeout(() => {
       if (c.atk) { phase = 'battle'; openBattle(c.atk[0], c.atk[1], chooseAssists(state, c.atk[0], c.atk[1], c.atk[2]), !!c.atk[2] && c.atk[2].length > 1); }
       else if (c.move.length) finishQuiet();
       else { passAction(true); startTurn(); }
     }, 700);
-  }, Math.max(fx && performance.now() - fx.t0 < FX_MS ? FX_MS + 100 : 250, UX2 && glowing() ? tglow.t0 + TG_MS - performance.now() + 100 : 0));
+  }, Math.max(fx && GP.now() - fx.t0 < FX_MS ? FX_MS + 100 : 250, UX2 && glowing() ? tglow.t0 + TG_MS - GP.now() + 100 : 0));
 }
 
 $('ok').onclick = confirmMove;
@@ -3094,7 +3127,7 @@ const seatText = () => {
 };
 function applyRemote(d) {
   applying = true;
-  clearTimeout(timer);
+  GP.clear(timer);
   try {
     const g = (d.cfg && d.cfg.game) || 'zhan';
     const st = JSON.parse(d.s); CFG.task = st.task || 1;
@@ -3106,6 +3139,7 @@ function applyRemote(d) {
   } finally { applying = false; }
 }
 function onDoc(snap) {
+  if (GP.on) return GP.later('room', () => { if (online) onDoc(snap); }); // 報錯視窗開著：先收著，關掉後再套用
   if (!snap.exists) { setStat('找不到這個房間碼'); return; }
   const d = snap.data();
   const first = online.seen === 0;
@@ -3242,7 +3276,7 @@ function dpWhy(side, t, to, from = 'deck') {
 const baseReset = reset;
 reset = function () {
   if (GAME !== 'zhan' || mode === 3) { dp = null; return baseReset(); }
-  clearTimeout(timer);
+  GP.clear(timer);
   CFG.squad = true;
   dp = { side: 0, done: [false, false], pieces: [], reserve: [[], []] };
   state = { ...newGame(), pieces: [], reserve: [[], []], deploy: true, turn: 0 };
@@ -3467,7 +3501,7 @@ addEventListener('pointerup', e => {
   else if (c) err = '只能放在發光的佈兵格';
   dpSync(); draw();
   if (err && window.sfx) sfx('deny');
-  if (err) { $('hint').textContent = err; $('hint').style.color = 'var(--red)'; setTimeout(() => { $('hint').style.color = ''; }, 1500); }
+  if (err) { $('hint').textContent = err; $('hint').style.color = 'var(--red)'; GP.timeout(() => { $('hint').style.color = ''; }, 1500); }
 });
 addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; resBox.classList.remove('hot'); });
 
@@ -3487,7 +3521,7 @@ css.textContent += `
 #ptip .mut{font-size:12px;margin-top:4px}
 `;
 let tipT = null, tipKey = '';
-function tipHide() { clearTimeout(tipT); tipT = null; tipKey = ''; tip.classList.remove('on'); }
+function tipHide() { GP.clear(tipT); tipT = null; tipKey = ''; tip.classList.remove('on'); }
 function tipShow(t, side, rect, grey) {
   const T = TYPES[t];
   tip.innerHTML = `<h5>${esc(longName(T))}<small>${({ lord: '主公', general: '武將', strategist: '軍師', soldier: '士兵' })[T.rank]}${T.b ? ' · ' + T.b : ''} · 走 ${T.speed} 格 · COST ${COST[t]}${t === 'qi' || T.b === '騎' ? ' · 不能組陣' : ''}</small></h5>` + (T.skill ? `<div class="mut" style="white-space:pre-wrap;margin:2px 0 4px">本能：${esc(T.skill)}</div>` : '') +
@@ -3504,7 +3538,7 @@ function tipShow(t, side, rect, grey) {
 function tipWant(key, t, side, rect, grey) {
   if (key === tipKey) return;
   tipHide(); tipKey = key;
-  tipT = setTimeout(() => tipShow(t, side, rect, grey), 500);
+  tipT = GP.timeout(() => tipShow(t, side, rect, grey), 500);
 }
 deckBox.addEventListener('pointerover', e => {
   const d = e.target.closest('.dcard'); if (!d || drag || e.pointerType === 'touch') return;
@@ -3673,7 +3707,7 @@ function schemeBanner(side, who, name, then) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return then();
   const fs = banT.style.fontSize; banT.style.fontSize = 'clamp(28px,6vw,64px)';
   playBanner(side, `${who}本能 ~ ${SCHEME_FULL[name] || name}`);
-  setTimeout(() => { banT.style.fontSize = fs; then(); }, BAN_MS);
+  GP.timeout(() => { banT.style.fontSize = fs; then(); }, BAN_MS);
 }
 const schemeNote = name => SCHEME_NOTE[name] ? '：' + SCHEME_NOTE[name] : '';
 // ---- 出手：弓和軍師點哪一隻就打哪一隻；其他棋照舊打所有可以打的相鄰敵人 ----
@@ -3784,7 +3818,7 @@ runAI = function () {
   const sc = state && state.winner === null ? aiScheme(state) : null;
   if (!sc) return baseRunAI();
   phase = 'ai';
-  timer = setTimeout(() => {
+  timer = GP.timeout(() => {
     const side = state.turn;
     const name = sc.text.split('：')[1], who = sc.text.split('施計')[0];
     state = sc.state; log.push(`${state.ply}. ${NAMES[side]}方${sc.text}${schemeNote(name)}`); draw(); sync();
@@ -3866,7 +3900,11 @@ runAI = function () {
   paint();
 
   // 音效：用 Web Audio 即時合成，不用另外的檔案。每個音效是 (c, t)＝在音訊環境 c 的時間 t 播放
-  let ac = null, out = null;
+  let ac = null, out = null, wasBgm = false, wasAc = false;
+  GP.hooks.push({ // 報錯時音樂、音效一起停
+    pause() { wasBgm = !bgm.paused; bgm.pause(); wasAc = !!ac && ac.state === 'running'; if (wasAc) ac.suspend(); },
+    resume() { if (wasBgm) tryPlay(); if (wasAc) ac.resume(); },
+  });
   const noiseOf = new WeakMap(), pluckOf = new WeakMap();
   const env = (c, node, t, dur, vol, atk = .003) => { const g = c.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + atk); g.gain.exponentialRampToValueAtTime(.0001, t + dur); node.connect(g); return g; };
   const tone = (c, o, t, f, dur, vol, type = 'sine', f2) => {
@@ -4174,7 +4212,7 @@ function oNames(facs) {
   facs.forEach((f, i) => { SGK_SIDE_FAC[i] = f; NAMES[i] = facs[0] === facs[1] ? f + (i ? '紅' : '藍') : f; });
 }
 function oBegin(gid) {
-  clearTimeout(timer);
+  GP.clear(timer);
   CFG.squad = true; $('squad').checked = true;
   const seat = online ? online.seat : -1;
   dp = seat < 0 ? null : { side: seat, done: [false, false], pieces: [], reserve: [[], []], sent: false };
@@ -4237,7 +4275,7 @@ function oBegin(gid) {
     oFresh = true; oLastCast = null;
     await o0(code, create);
     if (!online || online.seat < 0) return;
-    for (const i of [0, 1]) oUnsub.push(oRef(i).onSnapshot(s => { oDocs[i] = s.exists ? s.data() : null; oCheck(); }, () => {}));
+    for (const i of [0, 1]) oUnsub.push(oRef(i).onSnapshot(s => { oDocs[i] = s.exists ? s.data() : null; if (GP.on) GP.later('army', oCheck); else oCheck(); }, () => {}));
   };
 }
 async function oSend() {
@@ -4397,7 +4435,7 @@ const tutPlainDice = d => JSON.parse(JSON.stringify(d));
 function tutStart() {
   if (online) leaveRoom();
   TUT.saved = { mode, cfg: { ...CFG }, fac: SGK_SIDE_FAC.slice(), names: NAMES.slice(), dice: tutPlainDice(diceOf()) };
-  clearTimeout(timer);
+  GP.clear(timer);
   mode = 0; Object.assign(CFG, TUT_CFG, { task: 1 });
   ['蜀', '魏'].forEach((f, i) => { SGK_SIDE_FAC[i] = NAMES[i] = f; });
   setDice(tutPlainDice(DEFAULT_DICE));
@@ -4406,12 +4444,12 @@ function tutStart() {
   applyGame('zhan'); reset();
   $('h1').textContent = $('h1').textContent.replace('斬將', '教學試玩');
   $('title').hidden = true; $('tutbar').hidden = false; document.body.classList.add('tuton'); scrollTo(0, 0);
-  TUT.tick = setInterval(tutTick, 80);
+  TUT.tick = GP.interval(tutTick, 80);
   draw(); tutEnter(0);
 }
 function tutQuit() {
   const s = TUT.saved;
-  tutHide(); clearInterval(TUT.tick); tutStill();
+  tutHide(); GP.clear(TUT.tick); tutStill();
   TUT.on = false; $('tutbar').hidden = true; document.body.classList.remove('tuton'); tipHide();
   mode = s.mode; Object.assign(CFG, s.cfg); s.fac.forEach((f, i) => { SGK_SIDE_FAC[i] = f; NAMES[i] = s.names[i]; });
   setDice(s.dice); refKey = ''; bt = null; tiCell = null;
@@ -4419,7 +4457,7 @@ function tutQuit() {
 }
 // 停下所有還在播的動畫和計時器
 function tutStill() {
-  TUT.epoch++; clearTimeout(timer); stopFate(); fightLock = null; tglow = null; fx = null;
+  TUT.epoch++; GP.clear(timer); stopFate(); fightLock = null; tglow = null; fx = null;
   ban.getAnimations().concat(banT.getAnimations()).forEach(a => a.cancel()); ban.style.pointerEvents = 'none';
 }
 
@@ -4438,8 +4476,8 @@ function tutRestore(j) {
 const tutStep = () => TUT_STEPS[TUT.i];
 const tutIdle = () => !glowing() && !fateRun && !$('hitfx').childElementCount && // 攻擊特效淡出後才解釋，免得蓋住數字
   !(bt && (bt.step === 'rolling' || bt.started && bt.step === 'ready' || bt.step === 'fate' && bt.autoFlip)) &&
-  !ban.getAnimations().some(a => a.playState === 'running') && !(fx && performance.now() - fx.t0 < FX_MS);
-function tutSleep(ms) { const e = TUT.epoch; return new Promise(r => setTimeout(() => { if (TUT.on && e === TUT.epoch) r(); }, ms)); } // 中途離開就永遠不往下走
+  !ban.getAnimations().some(a => a.playState === 'running') && !(fx && GP.now() - fx.t0 < FX_MS);
+function tutSleep(ms) { const e = TUT.epoch; return new Promise(r => GP.timeout(() => { if (TUT.on && e === TUT.epoch) r(); }, ms)); } // 中途離開就永遠不往下走
 async function tutUntilIdle() { while (!tutIdle()) await tutSleep(80); }
 async function tutEnter(i) {
   tutHide(); TUT.i = i; TUT.doneAt = 0;
@@ -4457,7 +4495,7 @@ async function tutEnter(i) {
   tipHide();
   await tutSleep(120); // 等棋盤縮放、面板收起停下來
   while (document.getAnimations().some(a => a.playState === 'running' && a.effect && a.effect.target && ['svg', 'hud', 'wins', 'tinfo'].includes(a.effect.target.id))) await tutSleep(60);
-  TUT.busy = false; TUT.shown = true; TUT.t0 = performance.now(); TUT.key = '';
+  TUT.busy = false; TUT.shown = true; TUT.t0 = GP.now(); TUT.key = '';
   tutBar(); tutTick(); // 先更新按鈕（寬度會變），再找泡泡的位置
 }
 const tutGo = () => { if (TUT.i + 1 < TUT_STEPS.length) tutEnter(TUT.i + 1); };
@@ -4479,8 +4517,8 @@ function tutTick() {
   if (!TUT.on || !TUT.shown) return;
   const st = tutStep();
   if (st.do && !TUT.busy && st.until() && st.do[0][3] === true && st.do[0][0] === 'hover') { // 角色卡浮現後先讓玩家看一眼，再往下解釋
-    if (!TUT.doneAt) TUT.doneAt = performance.now();
-    if (performance.now() - TUT.doneAt < 900) return;
+    if (!TUT.doneAt) TUT.doneAt = GP.now();
+    if (GP.now() - TUT.doneAt < 900) return;
   }
   if (st.do && !TUT.busy && st.until()) { TUT.shown = false; return tutGo(); }
   if (st.do && st.until()) return; // 電腦代按的動作剛完成
@@ -4500,8 +4538,8 @@ $('tutprev').onclick = tutBack;
 $('tutnext').onclick = tutNext;
 $('tutquit').onclick = () => { // 按兩次才離開，免得按錯要從頭來
   const last = TUT.i === TUT_STEPS.length - 1;
-  if (TUT.quitAt === undefined && !last) { $('tutquit').textContent = '確定離開？'; TUT.quitAt = setTimeout(() => { TUT.quitAt = undefined; $('tutquit').textContent = '離開'; }, 3000); return; }
-  clearTimeout(TUT.quitAt); TUT.quitAt = undefined; tutQuit();
+  if (TUT.quitAt === undefined && !last) { $('tutquit').textContent = '確定離開？'; TUT.quitAt = GP.timeout(() => { TUT.quitAt = undefined; $('tutquit').textContent = '離開'; }, 3000); return; }
+  GP.clear(TUT.quitAt); TUT.quitAt = undefined; tutQuit();
 };
 
 // ---- 位置：指向誰（畫面座標） ----
@@ -4635,12 +4673,12 @@ function tutAllowed(e, st) {
   });
 }
 function tutGate(e) {
-  if (!TUT.on || !e.isTrusted || !e.target.closest || e.target.closest('#tutbar, .av')) return;
+  if (!TUT.on || !e.isTrusted || !e.target.closest || e.target.closest('#tutbar, .av, #bug')) return;
   const st = tutStep(), stop = () => { e.stopImmediatePropagation(); e.preventDefault(); };
   if (TUT.busy || !TUT.shown) return stop();
   if (!st.do) {
     stop();
-    if (e.type === 'click' && performance.now() - TUT.t0 > 350) { if (window.sfx) sfx('click'); tutGo(); }
+    if (e.type === 'click' && GP.now() - TUT.t0 > 350) { if (window.sfx) sfx('click'); tutGo(); }
     return;
   }
   if (st.until()) return stop(); // 這一步剛做到，還沒跳到下一步：多按的不算
@@ -4651,8 +4689,8 @@ function tutGate(e) {
   if (e.type === 'click') tutDeny();
 }
 function tutDeny() { // 做錯了：泡泡搖一搖
-  if (performance.now() - (TUT.denyAt || 0) < 150) return; // 拖完放開時瀏覽器會多送一次 click，不要搖兩次
-  TUT.denyAt = performance.now();
+  if (GP.now() - (TUT.denyAt || 0) < 150) return; // 拖完放開時瀏覽器會多送一次 click，不要搖兩次
+  TUT.denyAt = GP.now();
   if (window.sfx) sfx('deny');
   $('tuttxt').parentNode.animate([0, -7, 7, -4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 });
 }
@@ -4675,6 +4713,7 @@ for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu']
 addEventListener('pointermove', e => { if (TUT.on && e.isTrusted && (TUT.busy || !TUT.shown || tutStep().tip !== undefined || tutStep().ti)) e.stopImmediatePropagation(); }, true); // 正在解釋資料卡時，滑鼠移動不要換掉它
 addEventListener('keydown', e => {
   if (!TUT.on || !e.isTrusted || e.ctrlKey || e.metaKey || e.altKey || ['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock', 'Escape'].includes(e.key) || /^F\d+$/.test(e.key)) return;
+  if (e.target.closest && e.target.closest('#bug')) return; // 在報錯視窗打字
   if (e.target.closest && e.target.closest('#tutbar, .av') && [' ', 'Enter'].includes(e.key)) return; // 用鍵盤按那三個按鈕
   e.stopImmediatePropagation(); e.preventDefault();
   if (!e.repeat && TUT.shown && !TUT.busy && !tutStep().do) { if (window.sfx) sfx('click'); tutGo(); }
@@ -4885,6 +4924,167 @@ const TUT_STEPS = [];
   cont('攻 5 對守 4，曹操敗了！按<b>「繼續」</b>。');
   say('<b>擒主成功，你贏了！</b><br>記住這幾點：<br>1. 用正面對敵，打敵人的背面<br>2. 多用陣、夾擊和衝鋒<br>3. 主公身邊要留人保護<br>4. 忘了效果，就把滑鼠停在棋子或地形上看');
   act('教學完畢！按<b>「離開」</b>回到選單，選【斬將】就可以正式開戰。', ['btn', '#tutquit'], () => false, { end: true });
+}
+
+// ==== 【報錯】按鈕（2026-12-29）====
+// 右下角永遠在最上層。按下：遊戲停住（GP.pause）→ 把遊戲畫面畫成圖片 → 視窗裡看截圖、打字 → 確定／取消後遊戲接著走。
+// Artifact 版：截圖存進 assets、文字和棋局存進 db 的 reports/編號，Claude 直接讀得到（讀法見 CLAUDE.md）。
+// 公開版沒有資料庫：存成一張圖片（截圖＋文字，檔案尾端附棋局資料），由玩家傳給作者。
+{
+  const errs = []; // 最近的程式錯誤，一起附上
+  const note = m => { errs.push(String(m).slice(0, 400)); if (errs.length > 8) errs.shift(); };
+  addEventListener('error', e => note((e.message || '') + ' @' + (e.lineno || '') + ':' + (e.colno || '')));
+  addEventListener('unhandledrejection', e => note(e.reason && (e.reason.stack || e.reason.code || e.reason.message) || e.reason));
+
+  const css = document.createElement('style');
+  css.textContent = `
+#bugbtn{position:fixed;right:10px;bottom:10px;z-index:2147483647;background:#8d1f1f;color:#fff;border:2px solid #fff;border-radius:8px;padding:3px 11px;font-size:14px;font-weight:700;line-height:1.5;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+#bugbtn:hover{background:#b32a2a}
+body #tutbar{bottom:54px}
+#bugdlg{box-sizing:border-box;width:min(680px,94vw);max-height:94vh;max-height:94dvh;overflow:auto;margin:auto;padding:16px 18px;border:2px solid #c9a24a;border-radius:12px;background:#24221e;color:#f2ead3;font-size:15px;line-height:1.55}
+#bugdlg::backdrop{background:rgba(0,0,0,.6)}
+#bugdlg h3{margin:0 0 8px;font-size:19px}
+#bugshot{display:flex;align-items:center;justify-content:center;min-height:90px;background:#111;border:1px solid #57503f;border-radius:6px;overflow:hidden;color:#bdb5a5}
+#bugshot img{display:block;max-width:100%;max-height:46vh}
+#bugtxt{box-sizing:border-box;display:block;width:100%;min-height:92px;margin:10px 0 6px;padding:8px 10px;border:1px solid #999;border-radius:6px;background:#fff;color:#111;font:inherit;font-size:16px;resize:vertical}
+#bugnote{font-size:13px;color:#bdb5a5}
+#bugmsg{margin-top:8px;font-weight:700;overflow-wrap:anywhere}#bugmsg:empty{display:none}
+#bugdlg .bs{display:flex;justify-content:flex-end;gap:10px;margin-top:12px}
+#bugdlg .bs button{min-width:92px;background:#111;color:#f2ead3;border:1px solid #c9a24a}
+#bugdlg .bs #bugok{background:#c9a24a;color:#111;font-weight:700}
+#bugdlg [hidden]{display:none}
+`;
+  document.head.appendChild(css);
+  const box = document.createElement('div'); box.id = 'bug';
+  box.innerHTML = `<button id="bugbtn" type="button">報錯</button>
+<dialog id="bugdlg" aria-labelledby="bugh"><h3 id="bugh">報錯（遊戲已暫停）</h3><div id="bugshot"></div>
+<textarea id="bugtxt" maxlength="3000" aria-label="報錯內容" placeholder="發生了什麼？你本來以為會怎樣？"></textarea>
+<div id="bugnote"></div><div id="bugmsg" role="status"></div>
+<div class="bs"><button id="bugno" type="button">取消</button><button id="bugok" type="button">確定</button></div></dialog>`;
+  document.body.appendChild(box);
+  // 在視窗裡點擊、打字都不要傳到遊戲（快捷鍵 q／e、按鈕音效）
+  for (const t of ['click', 'pointerdown', 'pointerup', 'pointermove', 'keydown', 'keyup', 'contextmenu', 'change']) box.addEventListener(t, e => e.stopPropagation());
+
+  // ---- 截圖：把目前的網頁內容（不是整個視窗）複製一份畫進圖片，正在播的動畫停在當下那一格 ----
+  const VARS = ['--bg', '--panel', '--ink', '--mut', '--line', '--cell', '--cell2', '--blue', '--red'];
+  function snapSvg() {
+    const root = document.documentElement, w = root.clientWidth, h = innerHeight, cs = getComputedStyle(document.body);
+    const src = [document.body, ...document.body.querySelectorAll('*')], copy = document.body.cloneNode(true), dst = [copy, ...copy.querySelectorAll('*')];
+    const at = new Map(src.map((e, i) => [e, dst[i]]));
+    for (const a of document.getAnimations()) {
+      const t = a.effect && !a.effect.pseudoElement && at.get(a.effect.target); if (!t) continue;
+      const c = getComputedStyle(a.effect.target);
+      for (const k of new Set(a.effect.getKeyframes().flatMap(Object.keys))) if (!['offset', 'computedOffset', 'easing', 'composite'].includes(k) && typeof c[k] === 'string') t.style[k] = c[k];
+    }
+    src.forEach((e, i) => {
+      const d = dst[i];
+      if (e.scrollTop && e !== document.body && d.firstElementChild) d.firstElementChild.style.marginTop = -e.scrollTop + 'px';
+      if (e.tagName === 'INPUT') { if (e.type === 'checkbox') d.toggleAttribute('checked', e.checked); else d.setAttribute('value', e.value); }
+      if (e.tagName === 'OPTION') d.toggleAttribute('selected', e.selected);
+    });
+    copy.querySelectorAll('#bug, script, audio').forEach(e => e.remove());
+    const st = document.createElement('style');
+    st.textContent = [...document.head.querySelectorAll('style')].map(e => e.textContent).join('\n');
+    copy.prepend(st);
+    const end = document.createElement('style'); end.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}'; copy.append(end);
+    VARS.forEach(v => copy.style.setProperty(v, cs.getPropertyValue(v)));
+    Object.assign(copy.style, { width: w + 'px', marginTop: -scrollY + 'px', marginLeft: -scrollX + 'px' });
+    const xml = new XMLSerializer().serializeToString(copy).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+    return { w, h, bg: cs.backgroundColor, url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="${w}" height="${h}">${xml}</foreignObject></svg>`) };
+  }
+  const loadImg = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('image')); i.src = url; });
+  const toJpg = c => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('blob')), 'image/jpeg', .86));
+  async function capture(s) {
+    const k = Math.min(Math.max(devicePixelRatio || 1, 1.25), 2, 2200 / s.w), c = document.createElement('canvas'), g = c.getContext('2d');
+    const img = await loadImg(s.url);
+    c.width = Math.round(s.w * k); c.height = Math.round(s.h * k);
+    g.fillStyle = s.bg; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return { c, blob: await toJpg(c) };
+  }
+
+  // ---- 附上的資料：當時的棋局，方便重現 ----
+  function gameData() {
+    const o = { ver: VERSION, game: GAME, mode, cfg: CFG, names: NAMES, phase, state, bt, group, pend, moved, placing, log: log.slice(-60), dice: diceOf(),
+      deploy: typeof dp === 'undefined' ? null : dp, online: online ? { seat: online.seat, stat: $('onstat').textContent } : null, title: !$('title').hidden,
+      tutorial: typeof TUT !== 'undefined' && TUT.on ? TUT.i + 1 : null, view: [innerWidth, innerHeight, devicePixelRatio], ua: navigator.userAgent, errs };
+    try { return JSON.stringify(o); } catch (e) { return JSON.stringify({ ver: VERSION, ua: o.ua, errs: [...errs, 'gameData: ' + e] }); }
+  }
+
+  const btn = $('bugbtn'), dlg = $('bugdlg'), shot = $('bugshot'), txt = $('bugtxt'), msg = $('bugmsg'), ok = $('bugok'), no = $('bugno');
+  let cur = null, urls = [];
+  const limit = (p, ms) => Promise.race([p, new Promise((_, n) => setTimeout(() => n({ code: 'timeout' }), ms))]);
+  const showPic = blob => { const i = new Image(); i.alt = '遊戲截圖'; i.src = URL.createObjectURL(blob); urls.push(i.src); shot.replaceChildren(i); };
+  btn.onclick = () => {
+    if (cur) return;
+    GP.pause();
+    const me = cur = { at: Date.now(), data: gameData(), pic: null, busy: false };
+    let s = null; try { s = snapSvg(); } catch (e) { note(e); }
+    shot.textContent = '截圖中…'; txt.value = ''; msg.textContent = ''; txt.hidden = no.hidden = false; ok.disabled = no.disabled = false; ok.textContent = PUB ? '確定（存成圖片）' : '確定';
+    $('bugnote').textContent = (PUB ? '按確定會把截圖和文字存成一張圖片，請再傳給遊戲作者。' : '按確定會把截圖和文字送給遊戲作者。') + '會一併附上當時的棋局資料和瀏覽器版本。' + (mode === 3 && online ? '綫上對戰時，對手那邊不會停。' : '');
+    dlg.showModal(); txt.focus();
+    me.wait = (s ? limit(capture(s), 15000) : Promise.reject(new Error('snap'))).then(p => { if (cur !== me) return; me.pic = p; showPic(p.blob); }).catch(e => { note('截圖：' + (e && (e.message || e.code))); if (cur === me) shot.textContent = '這個瀏覽器截不到圖，仍然可以用文字報錯。'; });
+  };
+  const close = () => { if (!cur || cur.busy) return; cur = null; dlg.close(); urls.splice(0).forEach(u => URL.revokeObjectURL(u)); shot.replaceChildren(); GP.resume(); };
+  no.onclick = close;
+  dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  dlg.addEventListener('close', close); // 有些瀏覽器連按兩次 Esc 會直接關掉
+  const finish = t => { msg.textContent = t; txt.hidden = no.hidden = true; $('bugnote').textContent = ''; ok.textContent = '繼續遊戲'; cur.done = true; ok.focus(); };
+
+  // 送進 Artifact 的資料庫；沒有權限或連不上就丟出錯誤
+  async function send(me, text) {
+    const db = await limit(claude.use('db'), 10000); if (!db) throw { code: 'no_db' };
+    const id = 'r' + me.at.toString(36) + Math.random().toString(36).slice(2, 6);
+    let pic = null, picErr = null;
+    if (me.pic) {
+      try { const as = await limit(claude.use('assets'), 10000); if (as) pic = (await limit(as.upload(me.pic.blob), 40000)).id; else picErr = 'no_assets'; }
+      catch (e) { picErr = String(e && (e.code || e.message) || e); }
+    }
+    await limit(db.doc('reports/' + id).set({ at: me.at, ver: VERSION, text, shot: pic, shotErr: picErr, data: me.data, done: false }), 20000);
+    return { id, pic };
+  }
+  // 截圖下面接上文字，合成一張圖；棋局資料接在檔案尾端（看圖軟體會忽略）
+  async function sheet(me, text) {
+    const src = me.pic && me.pic.c, w = src ? src.width : 1000, u = Math.max(16, Math.round(w / 60)), c = document.createElement('canvas'), g = c.getContext('2d');
+    const font = `${u}px system-ui,"Noto Sans TC",sans-serif`, lines = []; g.font = font;
+    for (const para of [`【報錯】${VERSION}　${new Date(me.at).toLocaleString('zh-Hant')}`, ...(text || '（沒有寫文字）').split('\n')]) {
+      let l = ''; for (const ch of para) { if (g.measureText(l + ch).width > w - 2 * u) { lines.push(l); l = ''; } l += ch; } lines.push(l);
+    }
+    const h = src ? src.height : 0; c.width = w; c.height = h + Math.round((lines.length * 1.5 + 1.2) * u);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); if (src) g.drawImage(src, 0, 0);
+    g.fillStyle = '#111'; g.font = font; g.textBaseline = 'top'; lines.forEach((l, i) => g.fillText(l, u, h + (.7 + i * 1.5) * u));
+    return new Blob([await toJpg(c), '\nLHAB:' + me.data], { type: 'image/jpeg' });
+  }
+  async function save(blob, at) {
+    const d = new Date(at), p = n => String(n).padStart(2, '0'), name = `liuhe-bug_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+    const f = new File([blob], name, { type: 'image/jpeg' });
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [f] })) { // 手機：直接開分享選單
+      try { await navigator.share({ files: [f] }); return '已開啟分享。請確認圖片有傳給遊戲作者，謝謝！'; } catch (e) { if (e && e.name === 'AbortError') return null; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); urls.push(a.href); a.download = name; box.appendChild(a); a.click(); a.remove();
+    return `已下載「${name}」。請把這張圖片傳給遊戲作者，謝謝！`;
+  }
+  ok.onclick = async () => {
+    const me = cur; if (!me || me.busy) return;
+    if (me.done) return close();
+    const text = txt.value.trim();
+    me.busy = true; ok.disabled = no.disabled = true; msg.textContent = PUB ? '製作圖片中…' : '送出中…';
+    let after = null;
+    try {
+      await me.wait;
+      if (PUB) { const t = await save(await sheet(me, text), me.at); if (t) after = () => finish(t); else msg.textContent = '還沒有傳出去，可以再按一次確定。'; }
+      else {
+        try { const r = await send(me, text); after = () => finish(`已送出，謝謝！報錯編號：${r.id}` + (me.pic && !r.pic ? '（截圖沒有存到，文字和棋局資料都收到了）' : '')); }
+        catch (e) {
+          note('送出：' + (e && (e.code || e.message)));
+          const b = await sheet(me, text).catch(() => null);
+          if (b) showPic(b);
+          msg.textContent = '送不出去（' + (e && (e.code || e.message) || e) + '）。可以再按一次確定；或在上面的圖片按右鍵（手機長按）另存，傳給遊戲作者。';
+        }
+      }
+    } catch (e) { msg.textContent = '做不出圖片，請再按一次確定。'; note(e); }
+    me.busy = false; ok.disabled = no.disabled = false;
+    if (after) after();
+  };
 }
 </script>
 </body>
